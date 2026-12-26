@@ -103,6 +103,7 @@ turing-lab.html?p=r110&run=1
 | **CPU 核心：4 位累加机** | PC + ROM + ALU + 累加器，执行 16 条指令的程序（见下节） |
 | **Intel 4004 完整核** | 45 条指令、16 个 4 位寄存器、12 位 PC、2048×4 数据 RAM、3 级返回堆栈、RAM/ROM/状态端口、8/16 时钟（组件级，见下节） |
 | **Intel 4004 教学子集（门级）** | 4 位累加器 + 进位标志 + 条件跳转，真会循环的 4004 程序（见下节） |
+| **Intel 8051 完整核** | 111 条指令、4 组寄存器体、128 字节 RAM、SFR、4 KB 程序 RAM、Timer0/1、5 中断、UART 发送（组件级，见下节） |
 | **Intel 8086 v2（16 位）** | AX/BX/CX/DX+IP/CS/DS 16 位、7 标志、16 位 ALU、20 位地址加法器、真实多字节编码、ModR/M、128 字节 RAM（3,276 元件） |
 | **Intel 8086 风格核心（子集）** | 8 位 AL + FLAGS（ZF/CF/SF）+ CMP 条件跳转，152 个元件、展开 1,024 个晶体管（见下节） |
 | **8086 画图：棋盘格 / 交叉线 / 边框 / 时钟** | 同一个 8086 内核 + 4 种着色逻辑，用光标在 8×8 点阵屏上画内容（见下节） |
@@ -254,6 +255,29 @@ PC(4 DFF) ──地址──▶ ROM(16×8) ──指令字──▶ 译码 + ALU
 ---
 
 ---
+
+---
+
+## Intel 8051 完整核（组件级）
+
+![Intel 8051 完整核](screens/26-8051-full.png)
+
+新增预设 **「Intel 8051 完整核」**。这是按 MCS-51 架构实现的组件级核心宏单元（和 RAM/SCR 一样由 JS 建模），不是逐晶体管门级。
+
+- **111 条指令**：ADD/ADDC/SUBB、ANL/ORL/XRL、INC/DEC、MUL/DIV、DA A、RR/RL/RRC/RLC/SWAP、MOV/MOVC/MOVX、PUSH/POP、XCH/XCHD、位操作、CJNE/DJNZ/JBC/JB/JNB、AJMP/LJMP/ACALL/LCALL/SJMP、JMP @A+DPTR 等。
+- **CPU**：16 位 PC、A/B、PSW（CY/AC/OV/RS0/RS1/F0/P）、SP（复位 07H）、16 位 DPTR。
+- **寄存器体**：4 组 × R0–R7，由 PSW 的 RS1/RS0 切换。
+- **存储**：128 字节内部 RAM、128 字节 SFR、4 KB 程序 RAM、64 KB 外部数据 RAM（MOVX）。
+- **SFR**：P0–P3、TCON、TMOD、TL0/TH0、TL1/TH1、SCON、SBUF、IE、IP、PCON 等。
+- **定时器 / 中断**：Timer0/1 的方式 0/1/2/3、TR/GATE/C/T 控制；INT0、TF0、INT1、TF1、串口 5 个中断源与优先级。
+- **串口**：写入 SBUF 后由 Timer1 溢出驱动 8 位发送，发送完成置 TI；TX 从 P3.1 输出。
+- **引脚**：输入 `CLK / RST / INT0 / INT1 / T0 / T1 / RX`；输出 `P1.0–P1.7 / TX`。P0–P3 的完整锁存值在核心内部，选中 8051 可在检查器里查看。
+- **时序**：12 个时钟 = 1 个机器周期；指令周期数按 8051 表（1/2/4 个机器周期）。
+- **程序**：存在核心内部的程序 RAM，右键 `编辑 8051 程序 RAM…` 可改写；不是预烧 ROM。
+
+**预设演示**：主程序 `LJMP 0030H` → 设 Timer0 方式 2、TH0/TL0=FEH、`MOV IE,#82H` 开 EA+ET0、`SETB TR0`；Timer0 每 2 个机器周期溢出一次，进入 `000BH` 中断向量执行 `INC P1`，再 `RETI` 返回。右侧 8 盏灯显示 P1。选中 8051 可实时查看 PC、A/B/PSW/SP/DPTR、4 组寄存器、定时器/端口/中断状态。
+
+**当前简化**：只引出 P1 输出和 TX；P0/P2/P3 在 SFR/检查器里可见，但没有做成 32 根双向引脚；UART 只实现发送，接收/串口方式 0/2/3 的完整移位未做；程序空间按 8051 内部 4 KB 访问（PC 仍为 16 位）；不是逐晶体管门级。原 4004/8086 门级教学核仍保留。
 
 ---
 
@@ -682,9 +706,9 @@ node verify-transistors.js preset8086 8086-transistors.json   # 1,024 个器件
 附带四套自动化验证，都是用 Node 直接跑：
 
 ```bash
-node verify-core.js         # 仿真内核：304 条断言
-node verify-ui.js           # 真实交互：144 条断言（调用本机 Edge/Chrome 无头运行）
-node verify-layout.js       # 布局：32 个预设、13379 个元件，任意两个元件不许显著重叠
+node verify-core.js         # 仿真内核：329 条断言
+node verify-ui.js           # 真实交互：151 条断言（调用本机 Edge/Chrome 无头运行）
+node verify-layout.js       # 布局：33 个预设、13390 个元件，任意两个元件不许显著重叠
 node verify-transistors.js  # 晶体管级：652 / 1,024 个器件，组合单元真值表 + DFF 结构
 ```
 
@@ -705,7 +729,7 @@ node verify-transistors.js  # 晶体管级：652 / 1,024 个器件，组合单�
 
 `verify-ui.js` 用合成的 PointerEvent 驱动真实界面，验证点击翻转、选中、拖拽连线、
 Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、连线吸附、导出整图、
-单步时钟、32 个预设切换、4004/8086 程序表的助记符与标志灯、右键菜单（添加 / 时钟频率 / ROM 编辑 / 屏幕宽高 / 数码管位数）、缩放等，
+单步时钟、33 个预设切换、4004/8086 程序表的助记符与标志灯、右键菜单（添加 / 时钟频率 / ROM 编辑 / 屏幕宽高 / 数码管位数）、缩放等，
 并断言页面没有未捕获异常。
 
 `verify-layout.js` 把每个预设的元件矩形两两求交，重叠超过 4×4 就报错——
@@ -717,9 +741,9 @@ Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、
 
 ```
 turing-lab.html       交付物本体：单文件模拟器（约 203 KB，无外部依赖）
-verify-core.js        仿真内核验证（Node，304 断言）
-verify-ui.js          交互验证（Node + 本机 Edge/Chrome，144 断言）
-verify-layout.js      布局验证（Node，32 个预设 / 13379 个元件无重叠）
+verify-core.js        仿真内核验证（Node，329 断言）
+verify-ui.js          交互验证（Node + 本机 Edge/Chrome，151 断言）
+verify-layout.js      布局验证（Node，33 个预设 / 13390 个元件无重叠）
 verify-transistors.js 晶体管级展开与验证（Node，652 个器件 / 9 断言）
 4004-transistors.json 4004 子集的 MOSFET 网表（652 器件，生成物）
 8086-transistors.json 8086 子集的 MOSFET 网表（1,024 器件，生成物）

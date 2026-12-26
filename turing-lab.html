@@ -600,6 +600,7 @@ const DEFS = {
   GND:   { ins:0, outs:1, w:70,  h:52, name:'常量 0', tag:'GND' },
   CHIP:  { ins:0, outs:0, w:150, h:90, name:'芯片', tag:'CHIP' },
   I4004: { ins:2, outs:5, w:200, h:190, name:'Intel 4004', tag:'4004' },
+  I8051: { ins:7, outs:9, w:230, h:370, name:'Intel 8051', tag:'8051' },
 };
 
 const GATE_FN = {
@@ -1027,6 +1028,12 @@ function evaluate(id){
       n.prevClk = c;
       return;
     }
+    case 'I8051': {
+      const c = readIn(n, 0) ? 1 : 0;
+      if(c === 1 && !n.prevClk) i8051Clock(n);
+      n.prevClk = c;
+      return;
+    }
     case 'SCR': {
       if(!n.p7) n.p7 = [0,0,0,0,0,0,0];
       if(n.fresh) return;   // 复位后的第一次收敛只收敛，不算上升沿（初值在 resetSim 末尾快照）
@@ -1226,6 +1233,7 @@ function resetSim(keepScreen){
     if(n.type==='RAM'){ n.prevClk = 0; n.wr = null; }
     if(n.type==='KEY') n.idx = n.idx|0;
     if(n.type==='I4004') i4004Init(n, true);
+    if(n.type==='I8051') i8051Init(n, true);
   }
   SIM.clock = 0; SIM.ticks = 0; SIM.osc = false;
   fullReschedule();
@@ -1290,7 +1298,7 @@ function applyModel(model){
       if(Array.isArray(n.autoOut)) node.autoOut = n.autoOut.slice();
     }
     if(Array.isArray(n.prog)){
-      const lim = n.type==='I4004' ? 4096 : 16;
+      const lim = (n.type==='I4004' || n.type==='I8051') ? 4096 : 16;
       node.prog = new Array(lim).fill(0);
       for(let i=0;i<Math.min(lim,n.prog.length);i++) node.prog[i] = (n.prog[i]|0)&255;
     }
@@ -2091,6 +2099,523 @@ function preset4004Full(){
   put(S(cpu, 4), cyLed, 0);
   const seg = N('SEG', 600, 520, 'ACC');
   for(let i=0;i<4;i++) put(S(cpu, i), seg, i);
+  return b.done();
+}
+
+/* ---------------- Intel 8051 完整核（组件级） ----------------
+   按 MCS-51 架构实现：8 位 CPU、4 组寄存器体、128 字节内部 RAM、
+   128 字节 SFR、4 KB 程序 RAM、64 KB 外部数据 RAM、111 条指令、
+   12 时钟/机器周期、Timer0/1、5 个中断源、P0–P3 端口与 UART 发送。
+   说明：程序存储器是内部程序 RAM（可在右键菜单改写），不是预烧 ROM。
+   抽象层级：组件级核心宏单元（与 RAM/SCR 一样由 JS 建模），不是门级。 */
+const I8051_CYC = [1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,2,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,2,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,2,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,1,2,1,1,1,1,1,1,1,1,1,1,2,2,1,1,4,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,2,4,1,2,2,2,2,2,2,2,2,2,2,1,2,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,1,1,2,1,1,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1];
+const I8051_SFR = { P0:0x80, SP:0x81, DPL:0x82, DPH:0x83, PCON:0x87, TCON:0x88, TMOD:0x89,
+  TL0:0x8A, TL1:0x8B, TH0:0x8C, TH1:0x8D, P1:0x90, SCON:0x98, SBUF:0x99, P2:0xA0,
+  IE:0xA8, P3:0xB0, IP:0xB8, PSW:0xD0, ACC:0xE0, B:0xF0 };
+function i8051Init(n, keepProg){
+  if(!Array.isArray(n.prog) || n.prog.length !== 4096){
+    const old = Array.isArray(n.prog) ? n.prog : [];
+    n.prog = new Array(4096).fill(0);
+    if(keepProg) for(let i=0;i<Math.min(4096,old.length);i++) n.prog[i] = old[i] & 255;
+  }
+  n.ram = new Array(128).fill(0);
+  n.sfr = new Array(128).fill(0);
+  n.xram = new Uint8Array(65536);
+  n.pc = 0; n.wait = 0; n.ts = 0; n.clocks = 0; n.insns = 0;
+  n.sfr[I8051_SFR.SP - 0x80] = 0x07;
+  n.sfr[I8051_SFR.P0 - 0x80] = 0xFF;
+  n.sfr[I8051_SFR.P1 - 0x80] = 0xFF;
+  n.sfr[I8051_SFR.P2 - 0x80] = 0xFF;
+  n.sfr[I8051_SFR.P3 - 0x80] = 0xFF;
+  n.intActive = 0;
+  n.inReset = 0;
+  n.serialBusy = 0; n.serialShift = 0; n.serialRemaining = 0; n.serialOutBit = 1;
+  n.prevInt0 = 1; n.prevInt1 = 1; n.prevT0 = 1; n.prevT1 = 1; n.prevRx = 1;
+  n.rxBusy = 0; n.rxBits = 0; n.rxShift = 0;
+  n.prevClk = 0;
+  const k = Math.max(9, outsOf(n));
+  if(!n.outs || n.outs.length < k) n.outs = new Array(k).fill(0);
+  else n.outs.fill(0);
+  n.out = 0;
+}
+function i8051SetProgram(n, bytes){
+  n.prog = new Array(4096).fill(0);
+  if(bytes) for(let i=0;i<Math.min(4096,bytes.length);i++) n.prog[i] = bytes[i] & 255;
+  i8051Init(n, true);
+}
+function i8051GetSfr(n, addr){ return n.sfr[(addr - 0x80) & 0x7F] | 0; }
+function i8051SetSfr(n, addr, val){ n.sfr[(addr - 0x80) & 0x7F] = val & 255; }
+function i8051ReadDirect(n, addr){
+  addr &= 255;
+  return addr < 0x80 ? (n.ram[addr] | 0) : i8051GetSfr(n, addr);
+}
+function i8051WriteDirect(n, addr, val){
+  addr &= 255; val &= 255;
+  if(addr < 0x80){ n.ram[addr] = val; return; }
+  i8051SetSfr(n, addr, val);
+  if(addr === I8051_SFR.SBUF) i8051SerialStart(n, val);
+}
+function i8051ReadIndirect(n, addr){ addr &= 255; return addr < 0x80 ? (n.ram[addr] | 0) : 0; }
+function i8051WriteIndirect(n, addr, val){ addr &= 255; if(addr < 0x80) n.ram[addr] = val & 255; }
+function i8051RegAddr(n, i){
+  const psw = i8051GetSfr(n, I8051_SFR.PSW);
+  return (((psw >> 3) & 3) * 8 + i) & 0x1F;
+}
+function i8051ReadRn(n, i){ return n.ram[i8051RegAddr(n, i)] | 0; }
+function i8051WriteRn(n, i, v){ n.ram[i8051RegAddr(n, i)] = v & 255; }
+function i8051IndirectAddr(n, i){ return i8051ReadRn(n, i); }
+function i8051BitGet(n, b){
+  b &= 255;
+  if(b >= 0x80){
+    const v = i8051GetSfr(n, b & 0xF8);
+    return (v >> (b & 7)) & 1;
+  }
+  return (n.ram[0x20 + (b >> 3)] >> (b & 7)) & 1;
+}
+function i8051BitSet(n, b, v){
+  v = v ? 1 : 0; b &= 255;
+  if(b >= 0x80){
+    const addr = b & 0xF8, bit = b & 7;
+    let x = i8051GetSfr(n, addr);
+    x = v ? (x | (1 << bit)) : (x & ~(1 << bit));
+    i8051SetSfr(n, addr, x);
+  } else {
+    const addr = 0x20 + (b >> 3), bit = b & 7;
+    let x = n.ram[addr];
+    x = v ? (x | (1 << bit)) : (x & ~(1 << bit));
+    n.ram[addr] = x & 255;
+  }
+}
+function i8051Parity(n){
+  let a = i8051GetSfr(n, I8051_SFR.ACC), p = 0;
+  for(let i=0;i<8;i++) if(a & (1 << i)) p ^= 1;
+  let psw = i8051GetSfr(n, I8051_SFR.PSW);
+  psw = (psw & ~1) | p;
+  i8051SetSfr(n, I8051_SFR.PSW, psw);
+}
+function i8051GetCy(n){ return (i8051GetSfr(n, I8051_SFR.PSW) >> 7) & 1; }
+function i8051SetCy(n, v){
+  let psw = i8051GetSfr(n, I8051_SFR.PSW);
+  psw = v ? (psw | 0x80) : (psw & 0x7F);
+  i8051SetSfr(n, I8051_SFR.PSW, psw);
+}
+function i8051Add(n, b, carry){
+  const a = i8051GetSfr(n, I8051_SFR.ACC); b &= 255;
+  const c = carry ? 1 : 0, sum = a + b + c, res = sum & 255;
+  let psw = i8051GetSfr(n, I8051_SFR.PSW);
+  psw &= ~(0x80 | 0x40 | 0x04);
+  if(sum > 255) psw |= 0x80;
+  if(((a & 15) + (b & 15) + c) > 15) psw |= 0x40;
+  if((~(a ^ b) & (a ^ res) & 0x80)) psw |= 0x04;
+  i8051SetSfr(n, I8051_SFR.PSW, psw);
+  i8051SetSfr(n, I8051_SFR.ACC, res);
+}
+function i8051Subb(n, b){
+  const a = i8051GetSfr(n, I8051_SFR.ACC); b &= 255;
+  const c = i8051GetCy(n), diff = a - b - c, res = diff & 255;
+  let psw = i8051GetSfr(n, I8051_SFR.PSW);
+  psw &= ~(0x80 | 0x40 | 0x04);
+  if(diff < 0) psw |= 0x80;
+  if(((a & 15) - (b & 15) - c) < 0) psw |= 0x40;
+  if(((a ^ b) & (a ^ res) & 0x80)) psw |= 0x04;
+  i8051SetSfr(n, I8051_SFR.PSW, psw);
+  i8051SetSfr(n, I8051_SFR.ACC, res);
+}
+function i8051Push(n, v){
+  let sp = (i8051GetSfr(n, I8051_SFR.SP) + 1) & 255;
+  i8051SetSfr(n, I8051_SFR.SP, sp);
+  i8051WriteDirect(n, sp, v & 255);
+}
+function i8051Pop(n){
+  const sp = i8051GetSfr(n, I8051_SFR.SP);
+  const v = i8051ReadDirect(n, sp);
+  i8051SetSfr(n, I8051_SFR.SP, (sp - 1) & 255);
+  return v;
+}
+function i8051Sync(n){
+  const p1 = i8051GetSfr(n, I8051_SFR.P1);
+  for(let i=0;i<8;i++) setOut(n, i, (p1 >> i) & 1);
+  setOut(n, 8, (i8051GetSfr(n, I8051_SFR.P3) >> 1) & 1);
+}
+function i8051Pin(n, i){
+  // 8051 的 P3 复用输入/INT/T0/T1/RX 都有内部上拉；没接线时视为高电平。
+  if(i >= 2 && !CIRC.inWire.get(n.id + ':' + i)) return 1;
+  return readIn(n, i) ? 1 : 0;
+}
+function i8051SerialStart(n, val){
+  n.serialBusy = 1;
+  n.serialByte = val & 255;
+  n.serialShift = (0x200 | ((val & 255) << 1)) & 0x3FF;
+  n.serialRemaining = 10;
+  n.serialOutBit = 0;
+  i8051WriteTx(n);
+  if(i8051Pin(n, 6) === 0) n.prevRx = 0;
+}
+function i8051WriteTx(n){
+  let p3 = i8051GetSfr(n, I8051_SFR.P3);
+  p3 = n.serialOutBit ? (p3 | 0x02) : (p3 & ~0x02);
+  i8051SetSfr(n, I8051_SFR.P3, p3);
+}
+function i8051SerialTick(n){
+  if(!n.serialBusy) return;
+  if(n.serialRemaining <= 0){ n.serialBusy = 0; n.serialOutBit = 1; i8051WriteTx(n); return; }
+  n.serialShift >>= 1;
+  n.serialRemaining--;
+  if(n.serialRemaining === 0){
+    n.serialBusy = 0; n.serialOutBit = 1;
+    i8051SetSfr(n, I8051_SFR.SCON, i8051GetSfr(n, I8051_SFR.SCON) | 0x02);
+  } else {
+    n.serialOutBit = n.serialShift & 1;
+  }
+  i8051WriteTx(n);
+}
+
+function i8051Exec(n){
+  const F = () => { const v = n.prog[n.pc & 0xFFF] | 0; n.pc = (n.pc + 1) & 0xFFFF; return v; };
+  const A = () => i8051GetSfr(n, I8051_SFR.ACC);
+  const sA = v => i8051SetSfr(n, I8051_SFR.ACC, v);
+  const rd = a => i8051ReadDirect(n, a);
+  const wr = (a,v) => i8051WriteDirect(n, a, v);
+  const dptr = () => ((i8051GetSfr(n, I8051_SFR.DPH) << 8) | i8051GetSfr(n, I8051_SFR.DPL));
+  const setDptr = v => { i8051SetSfr(n, I8051_SFR.DPH, (v >> 8) & 255); i8051SetSfr(n, I8051_SFR.DPL, v & 255); };
+  const signed8 = v => (v & 0x80) ? (v - 256) : v;
+  const ind = i => i8051IndirectAddr(n, i);
+  const setCyLT = (a,b) => i8051SetCy(n, (a & 255) < (b & 255) ? 1 : 0);
+  const op = F();
+  n.wait = Math.max(0, (I8051_CYC[op] || 1) - 1);
+  const hi = op >> 4, lo = op & 15;
+  if((op & 0x1F) === 0x01){                    /* AJMP addr11 */
+    const low = F();
+    n.pc = ((n.pc & 0xF800) | ((op & 0xE0) << 3) | low) & 0xFFFF;
+  } else if((op & 0x1F) === 0x11){             /* ACALL addr11 */
+    const low = F();
+    const ret = n.pc;
+    i8051Push(n, ret & 0xFF); i8051Push(n, (ret >> 8) & 0xFF);
+    n.pc = ((ret & 0xF800) | ((op & 0xE0) << 3) | low) & 0xFFFF;
+  } else if(lo >= 8){                          /* Rn 家族 */
+    const r = lo - 8;
+    if(hi === 0){ i8051WriteRn(n, r, i8051ReadRn(n, r) + 1); }
+    else if(hi === 1){ i8051WriteRn(n, r, i8051ReadRn(n, r) - 1); }
+    else if(hi === 2){ i8051Add(n, i8051ReadRn(n, r), 0); }
+    else if(hi === 3){ i8051Add(n, i8051ReadRn(n, r), i8051GetCy(n)); }
+    else if(hi === 4){ sA(A() | i8051ReadRn(n, r)); }
+    else if(hi === 5){ sA(A() & i8051ReadRn(n, r)); }
+    else if(hi === 6){ sA(A() ^ i8051ReadRn(n, r)); }
+    else if(hi === 7){ i8051WriteRn(n, r, F()); }
+    else if(hi === 8){ wr(F(), i8051ReadRn(n, r)); }
+    else if(hi === 9){ i8051Subb(n, i8051ReadRn(n, r)); }
+    else if(hi === 10){ i8051WriteRn(n, r, rd(F())); }
+    else if(hi === 11){
+      const imm = F(), off = signed8(F()), v = i8051ReadRn(n, r);
+      setCyLT(v, imm);
+      if(v !== imm) n.pc = (n.pc + off) & 0xFFFF;
+    }
+    else if(hi === 12){
+      const t = A(), v = i8051ReadRn(n, r);
+      sA(v); i8051WriteRn(n, r, t);
+    }
+    else if(hi === 13){
+      const off = signed8(F()), v = (i8051ReadRn(n, r) - 1) & 255;
+      i8051WriteRn(n, r, v);
+      if(v) n.pc = (n.pc + off) & 0xFFFF;
+    }
+    else if(hi === 14){ sA(i8051ReadRn(n, r)); }
+    else { i8051WriteRn(n, r, A()); }
+  } else {
+    switch(op){
+      case 0x00: case 0xA5: break;             /* NOP */
+      case 0x02: { const h=F(), l=F(); n.pc=((h<<8)|l)&0xFFFF; break; } /* LJMP */
+      case 0x12: { const h=F(), l=F(); const ret=n.pc; i8051Push(n,ret&255); i8051Push(n,(ret>>8)&255); n.pc=((h<<8)|l)&0xFFFF; break; } /* LCALL */
+      case 0x03: { const a=A(); sA((a>>1)|((a&1)<<7)); break; }       /* RR A */
+      case 0x13: { const a=A(), c=i8051GetCy(n); i8051SetCy(n,a&1); sA((a>>1)|(c<<7)); break; } /* RRC */
+      case 0x23: { const a=A(); sA(((a<<1)|(a>>7))&255); break; }     /* RL A */
+      case 0x33: { const a=A(), c=i8051GetCy(n); i8051SetCy(n,(a>>7)&1); sA(((a<<1)|c)&255); break; } /* RLC */
+      case 0x04: sA(A()+1); break;
+      case 0x14: sA(A()-1); break;
+      case 0x05: { const d=F(); wr(d,rd(d)+1); break; }
+      case 0x15: { const d=F(); wr(d,rd(d)-1); break; }
+      case 0x06: case 0x07: { const a=ind(op&1); i8051WriteIndirect(n,a,i8051ReadIndirect(n,a)+1); break; }
+      case 0x16: case 0x17: { const a=ind(op&1); i8051WriteIndirect(n,a,i8051ReadIndirect(n,a)-1); break; }
+      case 0x10: case 0x20: case 0x30: {                             /* JBC / JB / JNB bit,rel */
+        const b=F(), off=signed8(F());
+        const v=i8051BitGet(n,b);
+        const go = op===0x20 ? v : op===0x30 ? !v : v;
+        if(op===0x10 && v) i8051BitSet(n,b,0);
+        if(go) n.pc=(n.pc+off)&0xFFFF;
+        break;
+      }
+      case 0x24: i8051Add(n,F(),0); break;
+      case 0x25: i8051Add(n,rd(F()),0); break;
+      case 0x26: case 0x27: i8051Add(n,i8051ReadIndirect(n,ind(op&1)),0); break;
+      case 0x34: i8051Add(n,F(),i8051GetCy(n)); break;
+      case 0x35: i8051Add(n,rd(F()),i8051GetCy(n)); break;
+      case 0x36: case 0x37: i8051Add(n,i8051ReadIndirect(n,ind(op&1)),i8051GetCy(n)); break;
+      case 0x42: { const d=F(); wr(d,rd(d)|A()); break; }
+      case 0x43: { const d=F(), v=F(); wr(d,rd(d)|v); break; }
+      case 0x44: sA(A()|F()); break;
+      case 0x45: sA(A()|rd(F())); break;
+      case 0x46: case 0x47: sA(A()|i8051ReadIndirect(n,ind(op&1))); break;
+      case 0x52: { const d=F(); wr(d,rd(d)&A()); break; }
+      case 0x53: { const d=F(), v=F(); wr(d,rd(d)&v); break; }
+      case 0x54: sA(A()&F()); break;
+      case 0x55: sA(A()&rd(F())); break;
+      case 0x56: case 0x57: sA(A()&i8051ReadIndirect(n,ind(op&1))); break;
+      case 0x62: { const d=F(); wr(d,rd(d)^A()); break; }
+      case 0x63: { const d=F(), v=F(); wr(d,rd(d)^v); break; }
+      case 0x64: sA(A()^F()); break;
+      case 0x65: sA(A()^rd(F())); break;
+      case 0x66: case 0x67: sA(A()^i8051ReadIndirect(n,ind(op&1))); break;
+      case 0x22: { const h=i8051Pop(n), l=i8051Pop(n); n.pc=((h<<8)|l)&0xFFFF; break; }
+      case 0x32: { const h=i8051Pop(n), l=i8051Pop(n); n.pc=((h<<8)|l)&0xFFFF; n.intActive=0; break; }
+      case 0x40: case 0x50: case 0x60: case 0x70: {                   /* JC/JNC/JZ/JNZ */
+        const off=signed8(F());
+        const go = op===0x40 ? i8051GetCy(n)===1 : op===0x50 ? i8051GetCy(n)===0 :
+                   op===0x60 ? A()===0 : A()!==0;
+        if(go) n.pc=(n.pc+off)&0xFFFF;
+        break;
+      }
+      case 0x72: case 0xA0: case 0x82: case 0xB0: {                   /* C 位逻辑 */
+        const b=F(); let v=i8051BitGet(n,b);
+        if(op===0xA0 || op===0xB0) v=v?0:1;
+        i8051SetCy(n, (op===0x72||op===0xA0) ? (i8051GetCy(n)|v) : (i8051GetCy(n)&v));
+        break;
+      }
+      case 0x73: n.pc=(A()+dptr())&0xFFFF; break;                     /* JMP @A+DPTR */
+      case 0x74: sA(F()); break;
+      case 0x75: { const d=F(), v=F(); wr(d,v); break; }
+      case 0x76: case 0x77: { const v=F(); i8051WriteIndirect(n,ind(op&1),v); break; }
+      case 0x80: { const off=signed8(F()); n.pc=(n.pc+off)&0xFFFF; break; } /* SJMP */
+      case 0x83: break;                                              /* MOVC A,@A+PC：统一在下方按当前 PC 处理 */
+      case 0x84: {                                                    /* DIV AB */
+        const a=A(), b=i8051GetSfr(n,I8051_SFR.B);
+        let psw=i8051GetSfr(n,I8051_SFR.PSW); psw &= ~(0x80|0x04);
+        if(b){ sA(Math.floor(a/b)); i8051SetSfr(n,I8051_SFR.B,a%b); }
+        else psw |= 0x04;
+        i8051SetSfr(n,I8051_SFR.PSW,psw); break;
+      }
+      case 0x85: { const src=F(), dst=F(); wr(dst,rd(src)); break; }
+      case 0x86: case 0x87: { const d=F(); wr(d,i8051ReadIndirect(n,ind(op&1))); break; }
+      case 0x90: { const h=F(), l=F(); i8051SetSfr(n,I8051_SFR.DPH,h); i8051SetSfr(n,I8051_SFR.DPL,l); break; }
+      case 0x93: { const a=(A()+dptr())&0xFFFF; sA(n.prog[a&0xFFF]|0); break; }
+      case 0x94: case 0x95: case 0x96: case 0x97: {                   /* SUBB */
+        if(op===0x94) i8051Subb(n,F());
+        else if(op===0x95) i8051Subb(n,rd(F()));
+        else i8051Subb(n,i8051ReadIndirect(n,ind(op&1)));
+        break;
+      }
+      case 0x92: case 0xA2: { const b=F(); if(op===0xA2) i8051SetCy(n,i8051BitGet(n,b)); else i8051BitSet(n,b,i8051GetCy(n)); break; }
+      case 0xA3: setDptr((dptr()+1)&0xFFFF); break;
+      case 0xA4: {                                                    /* MUL AB */
+        const prod=A()*i8051GetSfr(n,I8051_SFR.B);
+        sA(prod & 255); i8051SetSfr(n,I8051_SFR.B,(prod>>8)&255);
+        let psw=i8051GetSfr(n,I8051_SFR.PSW); psw &= ~(0x80|0x04);
+        if(prod & 0xFF00) psw |= 0x04;
+        i8051SetSfr(n,I8051_SFR.PSW,psw); break;
+      }
+      case 0xA6: case 0xA7: { const a=ind(op&1), d=F(); i8051WriteIndirect(n,a,rd(d)); break; }
+      case 0xB2: break;                                              /* CPL bit：统一在下方取位地址 */
+      case 0xB3: i8051SetCy(n,i8051GetCy(n)?0:1); break;
+      case 0xB4: { const i=F(), o=signed8(F()); setCyLT(A(),i); if(A()!==i) n.pc=(n.pc+o)&0xFFFF; break; }
+      case 0xB5: { const d=F(), o=signed8(F()), v=rd(d); setCyLT(A(),v); if(A()!==v) n.pc=(n.pc+o)&0xFFFF; break; }
+      case 0xB6: case 0xB7: { const i=F(), o=signed8(F()), v=i8051ReadIndirect(n,ind(op&1)); setCyLT(v,i); if(v!==i) n.pc=(n.pc+o)&0xFFFF; break; }
+      case 0xC0: { const d=F(); i8051Push(n,rd(d)); break; }
+      case 0xC2: i8051BitSet(n,F(),0); break;
+      case 0xC3: i8051SetCy(n,0); break;
+      case 0xC4: { const a=A(); sA(((a<<4)|(a>>4))&255); break; }
+      case 0xC5: { const d=F(), t=A(); sA(rd(d)); wr(d,t); break; }
+      case 0xC6: case 0xC7: { const a=ind(op&1), t=A(); sA(i8051ReadIndirect(n,a)); i8051WriteIndirect(n,a,t); break; }
+      case 0xD0: { const d=F(); wr(d,i8051Pop(n)); break; }
+      case 0xD2: i8051BitSet(n,F(),1); break;
+      case 0xD3: i8051SetCy(n,1); break;
+      case 0xD4: {                                                    /* DA A */
+        let psw=i8051GetSfr(n,I8051_SFR.PSW);
+        let result=A();
+        if((result & 15) > 9 || (psw & 0x40)) result += 0x06;
+        if((result & 0xFF0) > 0x90 || (psw & 0x80)) result += 0x60;
+        if(result > 0x99) psw |= 0x80;
+        i8051SetSfr(n,I8051_SFR.PSW,psw);
+        sA(result); break;
+      }
+      case 0xD5: { const d=F(), o=signed8(F()), v=(rd(d)-1)&255; wr(d,v); if(v) n.pc=(n.pc+o)&0xFFFF; break; }
+      case 0xD6: case 0xD7: {                                         /* XCHD */
+        const a=ind(op&1), m=i8051ReadIndirect(n,a), old=A();
+        sA((old&0xF0)|(m&0x0F)); i8051WriteIndirect(n,a,(m&0xF0)|(old&0x0F));
+        break;
+      }
+      case 0xE0: sA(n.xram[dptr()]); break;
+      case 0xE2: case 0xE3: sA(n.xram[((i8051GetSfr(n,I8051_SFR.P2)<<8)|ind(op&1))&0xFFFF]); break;
+      case 0xE4: sA(0); break;
+      case 0xE5: sA(rd(F())); break;
+      case 0xE6: case 0xE7: sA(i8051ReadIndirect(n,ind(op&1))); break;
+      case 0xF0: n.xram[dptr()]=A(); break;
+      case 0xF2: case 0xF3: n.xram[((i8051GetSfr(n,I8051_SFR.P2)<<8)|ind(op&1))&0xFFFF]=A(); break;
+      case 0xF4: sA((~A())&255); break;
+      case 0xF5: wr(F(),A()); break;
+      case 0xF6: case 0xF7: i8051WriteIndirect(n,ind(op&1),A()); break;
+      default: break;
+    }
+  }
+  // 0x83（MOVC A,@A+PC）在 switch 中被占位，这里统一处理，避免占用 0x83 的其它语义。
+  if(op === 0x83){ const a=(n.pc + A()) & 0xFFFF; sA(n.prog[a & 0xFFF] | 0); }
+  if(op === 0xB2){ const b=F(); i8051BitSet(n,b,i8051BitGet(n,b)?0:1); }
+  i8051Parity(n);
+  n.insns = (n.insns | 0) + 1;
+}
+
+/* 8051 定时器 / 中断 / 串口 */
+function i8051TimerInc(n, which, mode){
+  const tlA = which === 0 ? I8051_SFR.TL0 : I8051_SFR.TL1;
+  const thA = which === 0 ? I8051_SFR.TH0 : I8051_SFR.TH1;
+  const tf = which === 0 ? 0x20 : 0x80;
+  let tcon = i8051GetSfr(n, I8051_SFR.TCON);
+  if(mode === 0){
+    const tl = i8051GetSfr(n, tlA), v = (tl & 0x1F) + 1;
+    i8051SetSfr(n, tlA, (tl & 0xE0) | (v & 0x1F));
+    if(v > 0x1F){
+      const th = i8051GetSfr(n, thA) + 1;
+      i8051SetSfr(n, thA, th & 255);
+      if(th > 255){ tcon |= tf; i8051SetSfr(n, I8051_SFR.TCON, tcon); return true; }
+    }
+  } else if(mode === 1){
+    let tl = i8051GetSfr(n, tlA) + 1;
+    i8051SetSfr(n, tlA, tl & 255);
+    if(tl > 255){
+      let th = i8051GetSfr(n, thA) + 1;
+      i8051SetSfr(n, thA, th & 255);
+      if(th > 255){ tcon |= tf; i8051SetSfr(n, I8051_SFR.TCON, tcon); return true; }
+    }
+  } else if(mode === 2){
+    let tl = i8051GetSfr(n, tlA) + 1;
+    if(tl > 255){ i8051SetSfr(n, tlA, i8051GetSfr(n, thA)); tcon |= tf; i8051SetSfr(n, I8051_SFR.TCON, tcon); return true; }
+    i8051SetSfr(n, tlA, tl & 255);
+  }
+  return false;
+}
+function i8051Timers(n){
+  let tcon = i8051GetSfr(n, I8051_SFR.TCON);
+  const tmod = i8051GetSfr(n, I8051_SFR.TMOD);
+  const int0 = i8051Pin(n, 2), int1 = i8051Pin(n, 3);
+  if(tcon & 0x01){ if(n.prevInt0 && !int0) tcon |= 0x02; }
+  else { if(!int0) tcon |= 0x02; else tcon &= ~0x02; }
+  if(tcon & 0x04){ if(n.prevInt1 && !int1) tcon |= 0x08; }
+  else { if(!int1) tcon |= 0x08; else tcon &= ~0x08; }
+  n.prevInt0 = int0; n.prevInt1 = int1;
+  i8051SetSfr(n, I8051_SFR.TCON, tcon);
+  const tr0 = tcon & 0x10, tr1 = tcon & 0x40;
+
+  const t0 = i8051Pin(n, 4), t1 = i8051Pin(n, 5);
+  const fall0 = n.prevT0 === 1 && t0 === 0;
+  const fall1 = n.prevT1 === 1 && t1 === 0;
+  n.prevT0 = t0; n.prevT1 = t1;
+
+  const mode0 = tmod & 3, mode1 = (tmod >> 4) & 3;
+  const gate0 = tmod & 0x08, gate1 = tmod & 0x80;
+  const ct0 = tmod & 0x04, ct1 = tmod & 0x40;
+  let ov1 = false;
+  if(mode0 === 3){
+    if(tr0 && (!gate0 || int0) && (!ct0 || fall0)){
+      let v = (i8051GetSfr(n, I8051_SFR.TL0) + 1) & 255;
+      i8051SetSfr(n, I8051_SFR.TL0, v);
+      if(v === 0){ tcon = i8051GetSfr(n, I8051_SFR.TCON) | 0x20; i8051SetSfr(n, I8051_SFR.TCON, tcon); }
+    }
+    if(tr1 && (!gate1 || int1) && (!ct1 || fall1)){
+      let v = (i8051GetSfr(n, I8051_SFR.TH0) + 1) & 255;
+      i8051SetSfr(n, I8051_SFR.TH0, v);
+      if(v === 0){ tcon = i8051GetSfr(n, I8051_SFR.TCON) | 0x80; i8051SetSfr(n, I8051_SFR.TCON, tcon); ov1 = true; }
+    }
+  } else {
+    if(tr0 && (!gate0 || int0) && (!ct0 || fall0)) i8051TimerInc(n, 0, mode0);
+    if(tr1 && (!gate1 || int1) && (!ct1 || fall1)) ov1 = i8051TimerInc(n, 1, mode1);
+  }
+  /* 串口发送由 Timer1 溢出驱动（标准 8051 方式 1/3） */
+  if(n.serialBusy && ov1 && (i8051GetSfr(n, I8051_SFR.SCON) & 0x40)) i8051SerialTick(n);
+}
+function i8051TakeInterrupt(n){
+  const ie = i8051GetSfr(n, I8051_SFR.IE);
+  if(!(ie & 0x80)) return false;
+  if(n.intActive === 2) return false;
+  let tcon = i8051GetSfr(n, I8051_SFR.TCON);
+  const scon = i8051GetSfr(n, I8051_SFR.SCON);
+  const ip = i8051GetSfr(n, I8051_SFR.IP);
+  const cand = [
+    { en: (ie & 0x01) && (tcon & 0x02), pr: ip & 0x01, vec: 0x0003, clear: 'ie0' },
+    { en: (ie & 0x02) && (tcon & 0x20), pr: ip & 0x02, vec: 0x000B, clear: 'tf0' },
+    { en: (ie & 0x04) && (tcon & 0x08), pr: ip & 0x04, vec: 0x0013, clear: 'ie1' },
+    { en: (ie & 0x08) && (tcon & 0x80), pr: ip & 0x08, vec: 0x001B, clear: 'tf1' },
+    { en: (ie & 0x10) && (scon & 0x03), pr: ip & 0x10, vec: 0x0023, clear: '' }
+  ];
+  let pick = null;
+  for(const c of cand) if(c.en && c.pr){ pick = c; break; }
+  if(!pick) for(const c of cand) if(c.en){ pick = c; break; }
+  if(!pick) return false;
+  if(n.intActive === 1 && !pick.pr) return false;
+  const pcon = i8051GetSfr(n, I8051_SFR.PCON);
+  if(pcon & 1) i8051SetSfr(n, I8051_SFR.PCON, pcon & ~1);
+  i8051Push(n, n.pc & 255); i8051Push(n, (n.pc >> 8) & 255);
+  n.pc = pick.vec;
+  n.wait = 1;
+  if(pick.clear === 'ie0') tcon &= ~0x02;
+  else if(pick.clear === 'tf0') tcon &= ~0x20;
+  else if(pick.clear === 'ie1') tcon &= ~0x08;
+  else if(pick.clear === 'tf1') tcon &= ~0x80;
+  i8051SetSfr(n, I8051_SFR.TCON, tcon);
+  n.intActive = pick.pr ? 2 : 1;
+  return true;
+}
+function i8051Tick(n){
+  const pcon = i8051GetSfr(n, I8051_SFR.PCON);
+  if(pcon & 0x02) return;                 /* power down：停时钟 */
+  if(n.wait > 0){
+    n.wait--;
+  } else {
+    if(!i8051TakeInterrupt(n)){
+      if(!(i8051GetSfr(n, I8051_SFR.PCON) & 1)) i8051Exec(n); /* idle：不取指 */
+    }
+  }
+  i8051Timers(n);
+  i8051Sync(n);
+}
+function i8051Clock(n){
+  if(!Array.isArray(n.sfr) || !Array.isArray(n.ram)) i8051Init(n, true);
+  const rst = readIn(n, 1) ? 1 : 0;
+  if(rst){
+    if(!n.inReset){ i8051Init(n, true); n.inReset = 1; }
+    return;
+  }
+  n.inReset = 0;
+  n.clocks = (n.clocks | 0) + 1;
+  n.ts = ((n.ts | 0) + 1) % 12;
+  if(n.ts === 0) i8051Tick(n);
+}
+
+function preset8051Full(){
+  const b = new B();
+  const N = (t,x,y,l,v)=> b.n(t,x,y,l||'', v);
+  const S = (n,p)=>({ n, p:p||0 });
+  const put = (sig,to,port)=> b.w(sig.n, to, port||0, sig.p||0);
+  const clk = N('CLK', 40, 200, 'CLK');
+  const cpu = N('I8051', 320, 90, 'Intel 8051');
+  put(S(clk), cpu, 0);
+  const p = new Array(4096).fill(0);
+  const code = [
+    [0x0000, 0x02,0x00,0x30],          /* LJMP 0x0030 */
+    [0x000B, 0x05,0x90,0x32],          /* INC P1; RETI */
+    [0x0030, 0x75,0x89,0x02],          /* MOV TMOD,#02 (timer0 mode2) */
+    [0x0033, 0x75,0x8C,0xFE],          /* MOV TH0,#FE */
+    [0x0036, 0x75,0x8A,0xFE],          /* MOV TL0,#FE */
+    [0x0039, 0x75,0x90,0x00],          /* MOV P1,#00 */
+    [0x003C, 0x75,0xA8,0x82],          /* MOV IE,#82 (EA+ET0) */
+    [0x003F, 0xD2,0x8C],               /* SETB TR0 */
+    [0x0041, 0x80,0xFE]                /* SJMP $ */
+  ];
+  for(const row of code) for(let i=1;i<row.length;i++) p[row[0]+i-1] = row[i];
+  cpu.prog = p;
+  for(let i=0;i<8;i++){
+    const led = N('LED', 660, 55 + i*62, String(1<<i));
+    put(S(cpu, i), led, 0);
+  }
+  const tx = N('LED', 770, 560, 'TX');
+  put(S(cpu, 8), tx, 0);
   return b.done();
 }
 
@@ -3718,6 +4243,8 @@ const PRESETS = [
     note:'<b>一台完整的存储程序计算机</b>，数据通路全部由与/或/非/异或门和 D 触发器搭成。<br><br>每个时钟沿走一遍：<b>PC 取指 → ROM 出字 → ALU 运算 → 写回累加器 A</b>，指示灯直接挂在 A 上。<br><br>指令字 8 位<b>直接就是控制线</b>：<em>D0-D3 立即数 · D4-D5 选 ALU 操作</em>（00 LDI / 01 ADD / 10 AND / 11 XOR）。没有译码器——ROM 的每根数据线就是一根控制线。<br><br>PC 是 4 位计数器（+1 常量让加法器化简成 6 个门），数满 16 自然回到 0，于是这段程序无限循环：<br><em>3 8 7 0 12 8 15 10 1 4 4 3 8 8 10 11</em><br><br>点击 ROM 元件，右侧会列出整段程序与当前执行到哪一条。想加跳转？在 PC 前加一级二选一、再用一位标志选择即可。' },
   { id:'i4004full', name:'Intel 4004 完整核', build:preset4004Full, autorun:true, hz:40, view:{k:0.72, x:20},
     note:'<b>Intel 4004 完整核</b>（组件级核心宏单元）。45 条指令、16 个 4 位寄存器、12 位 PC（4 KB 程序 RAM）、2048 个 4 位数据 RAM、3 个 12 位返回堆栈、8 个 RAM 体、ROM/RAM/状态端口全部实现；1 字节指令 8 个时钟、2 字节指令 16 个时钟。<br><br>指令编码和条件位与真机一致：LDM / ADD / SUB、FIM / SRC / FIN / JIN、JUN / JMS / BBL、ISZ / JCN、WRM / RDM / ADM / SBM、WR0–3 / RD0–3、WMP / WRR / WPM、DAA / DAC / IAC / KBP 等。<b>程序在核心内部的程序 RAM 里，可右键改写</b>（不是预烧 ROM）。<br><br>当前演示：R4=1，主程序通过两级子程序把 RAM[0] 加一，并把结果显示到 ACC；选中 4004 可查看 PC、16 个寄存器、堆栈、当前指令与 RAM 状态。原门级教学子集仍保留在「Intel 4004 教学子集」预设。' },
+  { id:'i8051full', name:'Intel 8051 完整核', build:preset8051Full, autorun:true, hz:40, view:{k:0.68, x:20},
+    note:'<b>Intel 8051 完整核</b>（组件级核心宏单元）。111 条指令、4 组寄存器体 R0–R7、128 字节内部 RAM、128 字节 SFR、12 时钟/机器周期、4 KB 程序 RAM、64 KB 外部数据 RAM（MOVX）、Timer0/1、5 个中断源、P0–P3 端口与 UART 发送。<br><br>指令按 8051 真实编码执行：ADD/ADDC/SUBB、ANL/ORL/XRL、MOV/MOVC/MOVX、PUSH/POP、CJNE、DJNZ、JBC/JB/JNB、AJMP/LJMP/ACALL/LCALL/SJMP、MUL/DIV、DA A、位操作等。引脚：入 0=CLK、1=RST、2=INT0、3=INT1、4=T0、5=T1、6=RX；出 0–7=P1.0–P1.7、8=TXD（P3.1）。<br><br>当前演示：Timer0 方式 2 每两个机器周期溢出，IE=0x82 开 EA+ET0，中断服务程序 <em>INC P1</em>；右侧 8 盏灯显示 P1。时钟 40 Hz 时约每 0.6 秒变一次。选中 8051 可看 PC、A/B/PSW/SP/DPTR、4 组寄存器、定时器与端口；右键可编辑 8051 程序 RAM。<b>程序在 RAM 里，不是预烧 ROM</b>。这是组件级核心，不是门级逐管还原。' },
   { id:'i4004', name:'Intel 4004 教学子集', build:preset4004, autorun:true, hz:4, view:{k:0.40, x:20},
     note:'<b>Intel 4004 风格核心</b>（教学子集）。真机：2300 个晶体管、740 kHz、4 位 CPU、12 位地址（4096 字节 ROM）、45 条指令、16 个 4 位寄存器、3 级子程序堆栈、16 脚 DIP；2300 个晶体管按 4 T/门粗估约 575 个等效门，而画布上是 98 个元件（含 1 个 16×8 ROM 宏单元），两者不是同一量纲，别直接比。<br><br>这里保留了三样最核心的特征：<b>4 位累加器 + 进位标志 CY</b>、<b>LDM / ADD / SUB</b> 这些真实指令，以及 <b>JUN / JCN</b> 跳转（JCN 按 CY 条件跳）。<br><br>简化之处：程序空间 16 字节（真机 4096）、单周期执行（真机要 8 个时钟走 A1/A2/A3 三个机器周期）、没有寄存器阵列与堆栈。<br><br>程序在跑一个带条件退出的循环：<em>ADD 1 一直累加到溢出（CY=1）→ JCN 跳出 → LDM 15 → JUN 回到开头</em>。看右侧 8/4/2/1 数数，CY 亮起的那一拍就是溢出。' },
   { id:'i8086', name:'Intel 8086 风格核心（子集）', build:preset8086, autorun:true, hz:4, view:{k:0.33, x:20},
@@ -3865,6 +4392,8 @@ const I18N_ROWS = [
 ["Intel 4004 完整核","Intel 4004 full core","Intel 4004 完全コア","Intel 4004 전체 코어","Núcleo completo Intel 4004","Cœur complet Intel 4004","Intel 4004 Vollkern","Полное ядро Intel 4004"],
 ["Intel 4004 教学子集","Intel 4004 teaching subset","Intel 4004 教材用サブセット","Intel 4004 교육용 부분집합","Subconjunto didáctico Intel 4004","Sous-ensemble pédagogique Intel 4004","Intel 4004 Lern-Teilmenge","Учебное подмножество Intel 4004"],
 ["Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004"],
+["Intel 8051 完整核","Intel 8051 full core","Intel 8051 完全コア","Intel 8051 전체 코어","Núcleo completo Intel 8051","Cœur complet Intel 8051","Intel 8051 Vollkern","Полное ядро Intel 8051"],
+["Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051"],
 ["D 触发器","D flip-flop","D フリップフロップ","D 플립플롭","Biestable D","Bascule D","D-Flipflop","D-триггер"],
 ["程序存储器","Program ROM","プログラム ROM","프로그램 ROM","ROM de programa","ROM programme","Programm-ROM","ПЗУ программы"],
 ["数据存储器","Data RAM","データ RAM","데이터 RAM","RAM de datos","RAM données","Daten-RAM","ОЗУ данных"],
@@ -4615,7 +5144,7 @@ function drawNode(n){
     case 'SCR': drawScr(n); break;
     case 'SEG': drawSeg(n); break;
     case 'BUF': case 'MUX2': case 'DEMUX': case 'DEC24': case 'FADD': case 'CMP4':
-    case 'TFF': case 'JKFF': case 'LATCH': case 'REG4': case 'CNT4': case 'VCC': case 'GND': case 'CHIP': case 'I4004':
+    case 'TFF': case 'JKFF': case 'LATCH': case 'REG4': case 'CNT4': case 'VCC': case 'GND': case 'CHIP': case 'I4004': case 'I8051':
       drawBlock(n); break;
     default: drawGate(n);
   }
@@ -5063,6 +5592,7 @@ function placeNode(type, wx, wy){
   if(type==='RAM') setRamSize(n, 64);
   if(type==='KEY'){ n.val = 0; }
   if(type==='I4004') i4004Init(n, true);
+  if(type==='I8051') i8051Init(n, true);
   n.x = snap(wx - wOf(n)/2); n.y = snap(wy - hOf(n)/2);
   CIRC.nodes.push(n); reindex();
   resettle();
@@ -5280,7 +5810,7 @@ const PAL = [
     ['REG4','4 位寄存器','带使能'], ['CNT4','4 位计数器','时钟 + 使能 + 复位'],
     ['ROM','程序存储器','16×8 字节'], ['RAM','数据存储器','16–256 字节，可读写']
   ]},
-  { t:'处理器核心', items:[ ['I4004','Intel 4004','45 条指令 · 16 个 4 位寄存器'] ]},
+  { t:'处理器核心', items:[ ['I4004','Intel 4004','45 条指令 · 16 个 4 位寄存器'], ['I8051','Intel 8051','111 条指令 · 4 KB 程序 RAM'] ]},
   { t:'显示', items:[ ['SCR','屏幕','光标点阵'], ['SEG','数码管','十六进制'] ]}
 ];
 
@@ -5294,6 +5824,7 @@ function palIcon(t){
     case 'DFF': return `<svg viewBox="0 0 40 26"><rect x="9" y="3" width="22" height="20" rx="3.5"/><path d="M9 13H5M31 13h4"/><path d="M12 13l4 2.6v-5.2z" fill="currentColor" stroke="none"/></svg>`;
     case 'ROM': return `<svg viewBox="0 0 40 26"><rect x="7" y="3" width="26" height="20" rx="3.5"/><path d="M12 9h5M12 13h5M12 17h5"/><path d="M23 8h5M23 13h5M23 18h5"/></svg>`;
     case 'I4004': return `<svg viewBox="0 0 40 26"><rect x="10" y="2" width="20" height="22" rx="2.5"/><path d="M4 8h6M4 13h6M4 18h6M30 8h6M30 13h6M30 18h6"/><text x="20" y="16" text-anchor="middle" font-size="7" fill="currentColor" stroke="none">4004</text></svg>`;
+    case 'I8051': return `<svg viewBox="0 0 40 26"><rect x="10" y="2" width="20" height="22" rx="2.5"/><path d="M4 8h6M4 13h6M4 18h6M30 8h6M30 13h6M30 18h6"/><text x="20" y="16" text-anchor="middle" font-size="7" fill="currentColor" stroke="none">8051</text></svg>`;
     case 'SCR': return `<svg viewBox="0 0 40 26"><rect x="5" y="4" width="30" height="18" rx="3"/><path d="M11 10h3v3h-3zM17 10h3v3h-3zM23 10h3v3h-3z" fill="currentColor" stroke="none"/></svg>`;
     case 'SEG': return `<svg viewBox="0 0 40 26"><rect x="13" y="3" width="14" height="20" rx="2"/><path d="M17 7h6M17 13h6M17 19h6"/></svg>`;
     case 'RAM': return `<svg viewBox="0 0 40 26"><rect x="8" y="4" width="24" height="18" rx="2"/><path d="M12 9h16M12 13h16M12 17h10"/></svg>`;
@@ -5649,6 +6180,7 @@ function syncUI(){
       prow.forEach(tr=>tr.classList.toggle('act', +tr.dataset.addr===a));
     }
     if(n.type === 'I4004') updateI4004Dom(n);
+    if(n.type === 'I8051') updateI8051Dom(n);
   }
 }
 
@@ -5690,6 +6222,7 @@ function pinLabel(n, i){
   if(n.type==='RAM'){ const aw = n.aw||6; return i < aw ? 'A'+i : i < aw+8 ? 'D'+(i-aw) : i===aw+8 ? 'WE' : 'CLK'; }
   if(n.type==='KEY') return 'Y';
   if(n.type==='I4004') return ['CLK','TEST'][i] || ('IN'+i);
+  if(n.type==='I8051') return ['CLK','RST','INT0','INT1','T0','T1','RX'][i] || ('IN'+i);
   return '输入 ' + String.fromCharCode(65 + i);
 }
 function pinOutLabel(n, i){
@@ -5702,6 +6235,7 @@ function pinOutLabel(n, i){
   if(n.type==='GND') return '0';
   if(n.type==='BUF' || n.type==='MUX2') return 'Y';
   if(n.type==='I4004') return i < 4 ? 'A'+i : 'CY';
+  if(n.type==='I8051') return i < 8 ? 'P1.'+i : 'TXD';
   return 'Q' + i;
 }
 function nodeName(n){
@@ -5759,6 +6293,55 @@ function updateI4004Dom(n){
   const m = i4004UiMap(n);
   root.querySelectorAll('[data-i4004]').forEach(el => {
     const v = m[el.dataset.i4004];
+    if(v != null && el.textContent !== v) el.textContent = v;
+  });
+}
+
+function i8051UiMap(n){
+  if(!Array.isArray(n.sfr)) i8051Init(n, true);
+  const h = (v,w)=>((v|0)&((1<<(w*4))-1)).toString(16).toUpperCase().padStart(w,'0');
+  const s = a => n.sfr[(a-0x80)&0x7F]|0;
+  const m = {};
+  m.pc = h(n.pc,4); m.a = h(s(0xE0),2); m.b = h(s(0xF0),2);
+  m.psw = h(s(0xD0),2); m.sp = h(s(0x81),2);
+  m.dptr = h((s(0x83)<<8)|s(0x82),4);
+  m.p0 = h(s(0x80),2); m.p1 = h(s(0x90),2); m.p2 = h(s(0xA0),2); m.p3 = h(s(0xB0),2);
+  m.tmod = h(s(0x89),2); m.tcon = h(s(0x88),2); m.tl0 = h(s(0x8A),2); m.th0 = h(s(0x8C),2);
+  m.tl1 = h(s(0x8B),2); m.th1 = h(s(0x8D),2); m.ie = h(s(0xA8),2); m.ip = h(s(0xB8),2);
+  m.scon = h(s(0x98),2); m.ti = (s(0x98)&2)?1:0; m.ri = (s(0x98)&1)?1:0;
+  const psw = s(0xD0);
+  m.cy = (psw>>7)&1; m.ac = (psw>>6)&1; m.ov = (psw>>2)&1;
+  m.bank = (psw>>3)&3;
+  m.insns = String(n.insns|0); m.clocks = String(n.clocks|0); m.intActive = String(n.intActive|0);
+  for(let bank=0; bank<4; bank++) for(let r=0; r<8; r++) m['b'+bank+'r'+r] = h(n.ram ? n.ram[bank*8+r]|0 : 0, 2);
+  return m;
+}
+function i8051UiHtml(n){
+  const m = i8051UiMap(n);
+  let banks = '';
+  for(let bank=0; bank<4; bank++){
+    banks += '<tr' + (bank === +m.bank ? ' class="act"' : '') + '><td>B'+bank+'</td>';
+    for(let r=0; r<8; r++) banks += '<td><b data-i8051="b'+bank+'r'+r+'">'+m['b'+bank+'r'+r]+'</b></td>';
+    banks += '</tr>';
+  }
+  return '<div id="i8051State">'
+    + '<div class="io-row"><span>PC</span><b data-i8051="pc">'+m.pc+'</b><span>A</span><b data-i8051="a">'+m.a+'</b><span>B</span><b data-i8051="b">'+m.b+'</b><span>PSW</span><b data-i8051="psw">'+m.psw+'</b></div>'
+    + '<div class="io-row"><span>SP</span><b data-i8051="sp">'+m.sp+'</b><span>DPTR</span><b data-i8051="dptr">'+m.dptr+'</b><span>CY</span><b data-i8051="cy">'+m.cy+'</b><span>OV</span><b data-i8051="ov">'+m.ov+'</b><span>AC</span><b data-i8051="ac">'+m.ac+'</b></div>'
+    + '<div class="io-row"><span>P0</span><b data-i8051="p0">'+m.p0+'</b><span>P1</span><b data-i8051="p1">'+m.p1+'</b><span>P2</span><b data-i8051="p2">'+m.p2+'</b><span>P3</span><b data-i8051="p3">'+m.p3+'</b></div>'
+    + '<div class="io-row"><span>TMOD</span><b data-i8051="tmod">'+m.tmod+'</b><span>TCON</span><b data-i8051="tcon">'+m.tcon+'</b><span>TL0</span><b data-i8051="tl0">'+m.tl0+'</b><span>TH0</span><b data-i8051="th0">'+m.th0+'</b></div>'
+    + '<div class="io-row"><span>TL1</span><b data-i8051="tl1">'+m.tl1+'</b><span>TH1</span><b data-i8051="th1">'+m.th1+'</b><span>IE</span><b data-i8051="ie">'+m.ie+'</b><span>IP</span><b data-i8051="ip">'+m.ip+'</b></div>'
+    + '<div class="io-row"><span>SCON</span><b data-i8051="scon">'+m.scon+'</b><span>TI</span><b data-i8051="ti">'+m.ti+'</b><span>RI</span><b data-i8051="ri">'+m.ri+'</b><span>INTR</span><b data-i8051="intActive">'+m.intActive+'</b></div>'
+    + '<div class="io-row"><span>CLK</span><b data-i8051="clocks">'+m.clocks+'</b><span>指令</span><b data-i8051="insns">'+m.insns+'</b></div>'
+    + '<div class="empty" style="padding:6px 0 2px">REGISTER BANKS（当前 B'+m.bank+'）</div>'
+    + '<table class="tt">'+banks+'</table>'
+    + '</div>';
+}
+function updateI8051Dom(n){
+  const root = document.getElementById('i8051State');
+  if(!root) return;
+  const m = i8051UiMap(n);
+  root.querySelectorAll('[data-i8051]').forEach(el => {
+    const v = m[el.dataset.i8051];
     if(v != null && el.textContent !== v) el.textContent = v;
   });
 }
@@ -5854,6 +6437,7 @@ function renderInspector(){
     }
   }
   if(n.type === 'I4004') html += i4004UiHtml(n);
+  if(n.type === 'I8051') html += i8051UiHtml(n);
 
   body.innerHTML = html;
   translateDom(body);
@@ -6008,7 +6592,7 @@ const ADD_ITEMS = [
   ['MUX2','2 选 1 选择器'],['DEMUX','1 路 2 路分配器'],['DEC24','2-4 译码器'],['FADD','全加器'],['CMP4','4 位比较器'],
   ['DFF','D 触发器'],['LATCH','D 锁存器'],['TFF','T 触发器'],['JKFF','JK 触发器'],['REG4','4 位寄存器'],['CNT4','4 位计数器'],
   ['ROM','程序存储器'],['RAM','数据存储器'],['SCR','屏幕'],['SEG','数码管'],
-  ['I4004','Intel 4004']
+  ['I4004','Intel 4004'],['I8051','Intel 8051']
 ];
 function openAddCtx(cx, cy){
   showCtx('<div class="ct-title">添加元件</div><div class="ct-grid">' +
@@ -6031,6 +6615,7 @@ function openNodeCtx(n, cx, cy){
   }
   if(n.type === 'ROM') h += '<div class="ct-item" data-act="editrom">编辑程序…</div>';
   if(n.type === 'I4004') h += '<div class="ct-item" data-act="editrom">编辑 4004 程序 RAM…</div>';
+  if(n.type === 'I8051') h += '<div class="ct-item" data-act="editrom">编辑 8051 程序 RAM…</div>';
   if(n.type === 'CHIP') h += '<div class="ct-item" data-act="expandchip">展开（恢复内部电路）</div>';
   if(n.type === 'SCR'){
     h += '<div class="ct-row"><span>列</span><input type="number" id="ctxCols" min="2" max="16" value="' + (n.cols||8) + '">'
@@ -6129,11 +6714,11 @@ function mnFor(n, w){
 }
 function openRomEditor(n){
   romEditNode = n;
-  romMode = n.type === 'I4004' ? 'i4004' : 'rom';
+  romMode = n.type === 'I4004' ? 'i4004' : (n.type === 'I8051' ? 'i8051' : 'rom');
   const grid = document.getElementById('romGrid');
   const ta = document.getElementById('romHex');
-  if(romMode === 'i4004'){
-    if(!Array.isArray(n.prog) || n.prog.length !== 4096) i4004Init(n, true);
+  if(romMode === 'i4004' || romMode === 'i8051'){
+    if(!Array.isArray(n.prog) || n.prog.length !== 4096){ if(romMode === 'i8051') i8051Init(n, true); else i4004Init(n, true); }
     romBackup = n.prog.slice();
     grid.style.display = 'none';
     ta.style.display = 'block';
@@ -6142,7 +6727,7 @@ function openRomEditor(n){
       lines.push(n.prog.slice(a,a+16).map(v => (v&255).toString(16).padStart(2,'0').toUpperCase()).join(' '));
     }
     ta.value = lines.join('\n');
-    romTitleEl().textContent = '编辑 4004 程序 RAM';
+    romTitleEl().textContent = romMode === 'i8051' ? '编辑 8051 程序 RAM' : '编辑 4004 程序 RAM';
     romSubEl().textContent = '4096 字节 · 每字节两位十六进制（空格/换行任意）；应用后 CPU 复位到 0';
     document.getElementById('romModal').classList.add('show');
     return;
@@ -6174,16 +6759,16 @@ function openRomEditor(n){
 function closeRomEditor(commit){
   const n = romEditNode;
   if(n){
-    if(romMode === 'i4004'){
+    if(romMode === 'i4004' || romMode === 'i8051'){
       if(commit){
         const ta = document.getElementById('romHex');
         const vals = ta.value.match(/[0-9a-fA-F]{2}/g) || [];
         const prog = new Array(4096).fill(0);
         for(let i=0;i<Math.min(4096,vals.length);i++) prog[i] = parseInt(vals[i],16) & 255;
         n.prog = prog;
-        i4004Init(n, true);
+        if(romMode === 'i8051') i8051Init(n, true); else i4004Init(n, true);
         resettle(); renderInspector(); pushUndo();
-        toast('4004 程序 RAM 已更新，CPU 已复位');
+        toast((romMode === 'i8051' ? '8051' : '4004') + ' 程序 RAM 已更新，CPU 已复位');
       } else {
         if(romBackup) n.prog = romBackup.slice();
         renderInspector();
@@ -6357,7 +6942,7 @@ function aiLogAdd(who, text){
 }
 
 function aiSystemPrompt(){
-  const pins = Object.keys(DEFS).filter(t=>t!=='ROM' && t!=='CHIP' && t!=='I4004').map(t =>
+  const pins = Object.keys(DEFS).filter(t=>t!=='ROM' && t!=='CHIP' && t!=='I4004' && t!=='I8051').map(t =>
     t + '(' + DEFS[t].name + ') 入' + DEFS[t].ins + ' 出' + DEFS[t].outs).join('；');
   return '你是门级数字电路设计器。只输出一个 JSON 对象，不要 Markdown 代码围栏，不要解释。' +
     'JSON 格式：{"v":1,"nodes":[{"id":"n1","type":"AND","x":100,"y":100,"label":"与门"}],"wires":[{"from":"n1","fromPort":0,"to":"n2","toPort":0}]}。' +
@@ -6437,7 +7022,7 @@ function normalizeAiModel(raw){
     const type = String(n.type || '').toUpperCase();
     if(type === 'ROM') throw new Error('项目规则：不许使用 ROM（预烧程序存储器）');
     if(type === 'CHIP') throw new Error('AI 电路不能直接使用 CHIP 封装元件');
-    if(type === 'I4004') throw new Error('AI 电路不能直接使用预置处理器核，请用门电路搭建');
+    if(type === 'I4004' || type === 'I8051') throw new Error('AI 电路不能直接使用预置处理器核，请用门电路搭建');
     if(!DEFS[type]) throw new Error('未知元件类型：' + type);
     let id = (n.id != null && String(n.id)) || ('n' + (i + 1));
     while(idMap.has(id)) id = id + '_' + (i + 1);

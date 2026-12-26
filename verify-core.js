@@ -465,6 +465,97 @@ resetSim();
 assert(cRestored.pc===0 && cRestored.insns===0 && cRestored.prog[0]===0x20, '4004 完整核：复位清状态但保留程序 RAM');
 
 
+/* 16d. Intel 8051 完整核：指令 / 寄存器体 / 堆栈 / 定时器 / 中断 / MOVX / UART */
+function load8051(prog){
+  applyModel(preset8051Full());
+  const c = CIRC.nodes.find(n=>n.type==='I8051');
+  c.prog = new Array(4096).fill(0);
+  if(prog) for(let i=0;i<prog.length;i++) c.prog[i] = prog[i] & 255;
+  i8051Init(c, true);
+  return c;
+}
+function run8051(c, n){
+  let guard = 0;
+  while(c.insns < n && guard++ < 100000) i8051Tick(c);
+  return c;
+}
+let c51 = load8051([0x74,0x7F,0x24,0x01]);     // MOV A,#7F; ADD A,#1
+run8051(c51, 2);
+assert(c51.sfr[0x60]===0x80 && (c51.sfr[0x50]&0x80)===0 && (c51.sfr[0x50]&0x40)!==0 && (c51.sfr[0x50]&0x04)!==0,
+  '8051：ADD 进位/辅助进位/溢出标志');
+assert((c51.sfr[0x50]&1)===1, '8051：PSW 奇偶位自动更新');
+c51 = load8051([0x74,0x99,0x24,0x01,0xD4]);    // 99+1 后 DA A
+run8051(c51, 3);
+assert(c51.sfr[0x60]===0x00 && (c51.sfr[0x50]&0x80)!==0, '8051：DA A 十进制调整并进位');
+c51 = load8051([0x74,0x05,0x94,0x03]);         // SUBB A,#3
+run8051(c51, 2);
+assert(c51.sfr[0x60]===2 && (c51.sfr[0x50]&0x80)===0, '8051：SUBB 5-3=2，CY=0（无借位）');
+c51 = load8051([0x74,0x03,0x94,0x05]);         // SUBB A,#5
+run8051(c51, 2);
+assert(c51.sfr[0x60]===0xFE && (c51.sfr[0x50]&0x80)!==0, '8051：SUBB 3-5=FE，CY=1（有借位）');
+c51 = load8051([0x74,0xFF,0xD3,0x34,0x00]);    // SETB C; ADDC A,#0
+run8051(c51, 3);
+assert(c51.sfr[0x60]===0 && (c51.sfr[0x50]&0x80)!==0, '8051：ADDC 带进位');
+c51 = load8051([0x74,0x20,0x75,0xF0,0x03,0xA4]); // MUL AB
+run8051(c51, 3);
+assert(c51.sfr[0x60]===0x60 && c51.sfr[0x70]===0 && (c51.sfr[0x50]&0x04)===0, '8051：MUL AB');
+c51 = load8051([0x74,0x07,0x75,0xF0,0x02,0x84]); // DIV AB
+run8051(c51, 3);
+assert(c51.sfr[0x60]===3 && c51.sfr[0x70]===1, '8051：DIV AB');
+c51 = load8051([0x75,0xD0,0x08,0x78,0x55,0x75,0xD0,0x00]); // 切寄存器体
+run8051(c51, 3);
+assert(c51.ram[8]===0x55 && c51.ram[0]===0 && c51.sfr[0x50]===0, '8051：4 组寄存器体选择');
+c51 = load8051([0x75,0x30,0x5A,0xE5,0x30,0x78,0x40,0x76,0x77,0xE6]); // 直接/间接 RAM
+run8051(c51, 5);
+assert(c51.sfr[0x60]===0x77, '8051：直接与 @R0 间接寻址');
+c51 = load8051([0x75,0x81,0x60,0x74,0x42,0xC0,0xE0,0x74,0x00,0xD0,0xE0]); // PUSH/POP
+run8051(c51, 5);
+assert(c51.sfr[0x60]===0x42 && c51.sfr[1]===0x60, '8051：PUSH/POP 与 SP');
+c51 = load8051([0x11,0x02,0x22]);              // ACALL 0x02; RET
+run8051(c51, 1);
+assert(c51.pc===2 && c51.sfr[1]===9 && c51.ram[8]===2 && c51.ram[9]===0, '8051：ACALL 压栈');
+run8051(c51, 2);
+assert(c51.pc===2 && c51.sfr[1]===7, '8051：RET 弹出返回地址');
+c51 = load8051([0x12,0x12,0x34]);              // LCALL 0x1234
+run8051(c51, 1);
+assert(c51.pc===0x1234 && c51.sfr[1]===9 && c51.ram[8]===3, '8051：LCALL 16 位地址');
+c51 = load8051([0x80,0x02]);                   // SJMP +2
+run8051(c51, 1);
+assert(c51.pc===4, '8051：SJMP 相对跳转');
+c51 = load8051([0x74,0x01,0xB4,0x02,0x02]);    // CJNE A,#2,+2
+run8051(c51, 2);
+assert(c51.pc===7 && (c51.sfr[0x50]&0x80)!==0, '8051：CJNE 比较并跳转');
+c51 = load8051([0x7A,0x03,0xDA,0xFE]);         // MOV R2,#3; DJNZ R2,$
+run8051(c51, 4);
+assert(c51.ram[2]===0 && c51.pc===4, '8051：DJNZ 循环');
+c51 = load8051([0x75,0x90,0x00,0xD2,0x90,0xA2,0x90]); // SETB P1.0; MOV C,P1.0
+run8051(c51, 3);
+assert(c51.sfr[0x10]===1 && (c51.sfr[0x50]&0x80)!==0, '8051：位寻址 SETB / MOV C,bit');
+c51 = load8051([0x74,0x81,0xC4,0x74,0x81,0xD3,0x33]); // SWAP; RLC
+run8051(c51, 2);
+const sw = c51.sfr[0x60];
+run8051(c51, 5);
+assert(sw===0x18, '8051：SWAP');
+assert(c51.sfr[0x60]===0x03 && (c51.sfr[0x50]&0x80)!==0, '8051：RLC 带进位左旋');
+c51 = load8051([0x90,0x12,0x34,0x74,0xAB,0xF0,0x74,0x00,0xE0]); // MOVX 往返
+run8051(c51, 5);
+assert(c51.sfr[0x60]===0xAB && c51.xram[0x1234]===0xAB, '8051：MOVX 64KB 外部数据');
+c51 = load8051([0x90,0x00,0x10,0x74,0x02,0x93]); // MOVC 查表
+c51.prog[0x12] = 0xAB;
+run8051(c51, 3);
+assert(c51.sfr[0x60]===0xAB, '8051：MOVC A,@A+DPTR 查表');
+/* 预设：Timer0 方式 2 溢出 → 中断 → INC P1 */
+applyModel(preset8051Full());
+const c51p = CIRC.nodes.find(n=>n.type==='I8051');
+let c51guard = 0;
+while(c51p.insns < 60 && c51guard++ < 200000) i8051Tick(c51p);
+assert(c51p.insns >= 60 && (c51p.sfr[0x10] & 0xFF) !== 0, '8051：Timer0 中断演示驱动 P1');
+/* UART：Timer1 溢出驱动移位，发送完成置 TI */
+c51 = load8051([0x75,0x89,0x20,0x75,0x8D,0xFE,0x75,0x8B,0xFE,0x75,0x98,0x40,0xD2,0x8E,0x75,0x99,0x55]);
+let ug = 0;
+while(!(c51.sfr[0x18] & 0x02) && ug++ < 2000) i8051Tick(c51);
+assert((c51.sfr[0x18] & 0x02) !== 0, '8051：UART 发送完成后置 TI');
+
 /* 17. Intel 8086 子集：与参考模型逐拍比对 */
 applyModel(preset8086());
 const rom86 = CIRC.nodes.find(n=>n.type==='ROM');

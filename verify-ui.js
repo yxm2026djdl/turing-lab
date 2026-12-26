@@ -93,7 +93,7 @@ const probe = [
   '    L.start(); T("运行状态", L.ui.running === true);',
   '    L.stop(); T("暂停状态", L.ui.running === false);',
 
-  '    ["ai","basic","nand","latch","dff","toggle","counter","adder","fulladder","decoder","mux","parity","lfsr","dlatch","ring","r110","cpu","i4004full","i4004","i8086","i8086scr","i8086x","i8086frame","i8086clock","display","riscv","serv","pcf8574","i8086v2scr","i8086v2","ramdemo","blank"].forEach(function(id){',
+  '    ["ai","basic","nand","latch","dff","toggle","counter","adder","fulladder","decoder","mux","parity","lfsr","dlatch","ring","r110","cpu","i4004full","i4004","i8051full","i8086","i8086scr","i8086x","i8086frame","i8086clock","display","riscv","serv","pcf8574","i8086v2scr","i8086v2","ramdemo","blank"].forEach(function(id){',
   '      L.loadPreset(id, {}, true);',
   '      T("切换预设 " + id, true);',
   '    });',
@@ -136,6 +136,22 @@ const probe = [
   '    T("4004 完整核程序 RAM 编辑器可打开", !!taF && taF.style.display !== "none" && taF.value.length > 10000);',
   '    L.closeRomEditor(false);',
   '    T("4004 完整核程序 RAM 编辑器可取消关闭", !document.getElementById("romModal").classList.contains("show"));',
+
+  // Intel 8051 完整核
+  '    L.loadPreset("i8051full", {}, true);',
+  '    L.stop();',
+  '    var cpu51 = L.CIRC.nodes.filter(function(n){return n.type==="I8051";})[0];',
+  '    T("8051 完整核元件存在", !!cpu51 && cpu51.type === "I8051");',
+  '    T("8051 完整核程序 RAM 4096 字节", !!cpu51 && cpu51.prog.length === 4096);',
+  '    for(var i=0;i<12;i++) L.clockPulse();',
+  '    T("8051 完整核 12 时钟一个机器周期（先执行 LJMP）", cpu51.pc === 0x30 && cpu51.insns === 1, "pc=" + cpu51.pc + " insns=" + cpu51.insns);',
+  '    L.ui.sel = {kind:"node", id:cpu51.id}; L.renderInspector();',
+  '    T("8051 完整核检查器显示寄存器", !!document.getElementById("i8051State") && document.getElementById("i8051State").textContent.indexOf("REGISTER BANKS") >= 0);',
+  '    L.openRomEditor(cpu51);',
+  '    var ta51 = document.getElementById("romHex");',
+  '    T("8051 完整核程序 RAM 编辑器可打开", !!ta51 && ta51.style.display !== "none" && ta51.value.length > 10000);',
+  '    L.closeRomEditor(false);',
+  '    T("8051 完整核程序 RAM 编辑器可取消关闭", !document.getElementById("romModal").classList.contains("show"));',
 
   '    L.loadPreset("adder", {}, true);',
   '    var k0 = L.cam.k;',
