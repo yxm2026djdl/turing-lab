@@ -390,6 +390,7 @@ I²C 是 Philips 1982 年为 MAB8400 电视微控制器发明的两线总线；*
   - 选中区域必须边界完整（不能有导线跨出选区）；至少包含一个**指示灯**。
   - **输入引脚** = 选区内每个 IN / CLK / KEY 源元件；**输出引脚数量 = 选区内指示灯（LED）的数量**，顺序按元件 id 排列。
   - 封装后原元件变为隐藏内部节点，画布上留下一个芯片节点（带引脚名和输入/输出标签），原选区清空。
+  - **原地封装会自动在芯片外重建输入源（IN/CLK/KEY）和 LED 并接好线**，所以封装完直接就能继续运行；从芯片库新放置的芯片是裸芯片，需要自己把它当成普通元件接线/接时钟/LED。
   - 芯片定义保存在浏览器 `turinglab.chips` 并写入 `.dlym` 的 `chips` 字段；导出电路只保留芯片节点，导入时按定义自动展开隐藏内部节点。
   - 点击后放置的芯片实例会克隆一份内部隐藏网络；隐藏节点不绘制、不参与命中测试，也不计入 `circBounds` 的视图范围。
 - **芯片库**：画布左下角，列出所有封装过的芯片（显示入/出引脚数）。点击芯片名进入放置模式，再点画布放置；右键库条目可删除（正在画布上使用的芯片不可删除）。
@@ -649,7 +650,7 @@ node verify-transistors.js preset8086 8086-transistors.json   # 1,024 个器件
 附带四套自动化验证，都是用 Node 直接跑：
 
 ```bash
-node verify-core.js         # 仿真内核：240 条断言
+node verify-core.js         # 仿真内核：244 条断言
 node verify-ui.js           # 真实交互：79 条断言（调用本机 Edge/Chrome 无头运行）
 node verify-layout.js       # 布局：31 个预设、13370 个元件，任意两个元件不许显著重叠
 node verify-transistors.js  # 晶体管级：652 / 1,024 个器件，组合单元真值表 + DFF 结构
@@ -684,7 +685,7 @@ Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、
 
 ```
 turing-lab.html       交付物本体：单文件模拟器（约 203 KB，无外部依赖）
-verify-core.js        仿真内核验证（Node，240 断言）
+verify-core.js        仿真内核验证（Node，244 断言）
 verify-ui.js          交互验证（Node + 本机 Edge/Chrome，85 断言）
 verify-layout.js      布局验证（Node，31 个预设 / 13370 个元件无重叠）
 verify-transistors.js 晶体管级展开与验证（Node，652 个器件 / 9 断言）

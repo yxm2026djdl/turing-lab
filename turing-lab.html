@@ -696,6 +696,21 @@ function encapsulateNodes(ids, name){
   chip.inMap = insN.map(n => n.id);
   chip.outMap = outsN.map(n => n.id);
   CIRC.nodes.push(chip);
+  /* 原地封装后，自动在芯片外重建输入源和输出指示灯并接好线，芯片马上能继续运行 */
+  for(let i=0;i<insN.length;i++){
+    const src = insN[i], ot = src.origType || src.type;
+    const en = { id: nextNodeId(), type: ot, x: chip.x - 130, y: chip.y + i * 90,
+      label: src.label, val: ot === 'IN' ? (src.val?1:0) : 0, q0:0, out:0, on:false, prevClk:0 };
+    if(ot === 'CLK' && src.hz) en.hz = src.hz;
+    CIRC.nodes.push(en);
+    CIRC.wires.push({ id: nextWireId(), from: en.id, fromPort: 0, to: chip.id, toPort: i });
+  }
+  for(let i=0;i<outsN.length;i++){
+    const en = { id: nextNodeId(), type:'LED', x: chip.x + chip.w + 60, y: chip.y + i * 80,
+      label: outsN[i].label, val:0, q0:0, out:0, on:false, prevClk:0 };
+    CIRC.nodes.push(en);
+    CIRC.wires.push({ id: nextWireId(), from: chip.id, fromPort: i, to: en.id, toPort: 0 });
+  }
   reindex();
   fullReschedule(); settle();
   return { chip, def };
