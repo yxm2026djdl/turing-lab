@@ -570,6 +570,19 @@ const DEFS = {
   SEG:  { ins:4, outs:0, w:150, h:96,  name:'数码管',   tag:'SEG'  },
   RAM:  { ins:17, outs:8, w:172, h:330, name:'数据存储器', tag:'RAM'  },
   KEY:  { ins:0, outs:1, w:104, h:60, name:'按键开关', tag:'KEY' },
+  BUF:   { ins:1, outs:1, w:84,  h:58, name:'缓冲器', tag:'BUF' },
+  MUX2:  { ins:3, outs:1, w:110, h:90, name:'2 选 1 选择器', tag:'MUX' },
+  DEMUX: { ins:2, outs:2, w:120, h:92, name:'1 路 2 路分配器', tag:'DEMUX' },
+  DEC24: { ins:2, outs:4, w:120, h:130, name:'2-4 译码器', tag:'DEC' },
+  FADD:  { ins:3, outs:2, w:110, h:96, name:'全加器', tag:'FADD' },
+  CMP4:  { ins:8, outs:3, w:130, h:150, name:'4 位比较器', tag:'CMP' },
+  TFF:   { ins:2, outs:1, w:120, h:88, name:'T 触发器', tag:'TFF' },
+  JKFF:  { ins:3, outs:1, w:130, h:104, name:'JK 触发器', tag:'JKFF' },
+  LATCH: { ins:2, outs:1, w:120, h:88, name:'D 锁存器', tag:'LATCH' },
+  REG4:  { ins:6, outs:4, w:150, h:140, name:'4 位寄存器', tag:'REG4' },
+  CNT4:  { ins:3, outs:4, w:150, h:120, name:'4 位计数器', tag:'CNT4' },
+  VCC:   { ins:0, outs:1, w:70,  h:52, name:'常量 1', tag:'VCC' },
+  GND:   { ins:0, outs:1, w:70,  h:52, name:'常量 0', tag:'GND' },
 };
 
 const GATE_FN = {
@@ -716,6 +729,72 @@ function evaluate(id){
       n.prevClk = c;
       return;
     }
+    case 'BUF': setOut(n, 0, readIn(n,0)?1:0); return;
+    case 'MUX2': {
+      const s = readIn(n,2);
+      setOut(n, 0, s ? readIn(n,1) : readIn(n,0));
+      return;
+    }
+    case 'DEMUX': {
+      const d = readIn(n,0), s = readIn(n,1);
+      setOut(n, 0, s ? 0 : d);
+      setOut(n, 1, s ? d : 0);
+      return;
+    }
+    case 'DEC24': {
+      const sel = (readIn(n,0)?1:0) | ((readIn(n,1)?1:0)<<1);
+      for(let k=0;k<4;k++) setOut(n, k, k===sel ? 1 : 0);
+      return;
+    }
+    case 'FADD': {
+      const a = readIn(n,0)?1:0, b = readIn(n,1)?1:0, c = readIn(n,2)?1:0;
+      setOut(n, 0, a ^ b ^ c);
+      setOut(n, 1, (a & b) | (c & (a ^ b)));
+      return;
+    }
+    case 'CMP4': {
+      let a = 0, b = 0;
+      for(let i=0;i<4;i++){ if(readIn(n,i)) a |= (1<<i); if(readIn(n,4+i)) b |= (1<<i); }
+      setOut(n, 0, a === b ? 1 : 0);
+      setOut(n, 1, a > b ? 1 : 0);
+      setOut(n, 2, a < b ? 1 : 0);
+      return;
+    }
+    case 'TFF': {
+      const c = readIn(n,1);
+      if(c===1 && !n.prevClk) SIM.pending.add(n.id);
+      n.prevClk = c;
+      return;
+    }
+    case 'JKFF': {
+      const c = readIn(n,2);
+      if(c===1 && !n.prevClk) SIM.pending.add(n.id);
+      n.prevClk = c;
+      return;
+    }
+    case 'LATCH': {
+      if(readIn(n,1)) setOut(n, 0, readIn(n,0)?1:0);
+      return;
+    }
+    case 'REG4': {
+      const c = readIn(n,4);
+      if(c===1 && !n.prevClk && readIn(n,5)) SIM.pending.add(n.id);
+      n.prevClk = c;
+      return;
+    }
+    case 'CNT4': {
+      if(readIn(n,2)){
+        for(let k=0;k<4;k++) setOut(n,k,0);
+        n.prevClk = readIn(n,0);
+        return;
+      }
+      const c = readIn(n,0);
+      if(c===1 && !n.prevClk && readIn(n,1)) SIM.pending.add(n.id);
+      n.prevClk = c;
+      return;
+    }
+    case 'VCC': setOut(n, 0, 1); return;
+    case 'GND': setOut(n, 0, 0); return;
     case 'NOT': setOut(n, 0, readIn(n,0)?0:1); return;
     case 'RAM': {
       const aw = n.aw || 6;
@@ -780,12 +859,27 @@ function settle(){
       const n = CIRC.byId.get(id);
       if(n.type === 'SCR'){ const a = n.act|0; n.act = 0; return a; }
       if(n.type === 'RAM'){ const w = n.wr || null; n.wr = null; return w; }
+      if(n.type === 'TFF') return readIn(n,0) ? (1 - (n.outs[0]?1:0)) : (n.outs[0]?1:0);
+      if(n.type === 'JKFF'){
+        const j = readIn(n,0)?1:0, k = readIn(n,1)?1:0, q = n.outs[0]?1:0;
+        if(j && k) return 1 - q;
+        if(j) return 1;
+        if(k) return 0;
+        return q;
+      }
+      if(n.type === 'REG4') return [readIn(n,0)?1:0, readIn(n,1)?1:0, readIn(n,2)?1:0, readIn(n,3)?1:0];
+      if(n.type === 'CNT4'){
+        let c = 0; for(let k=0;k<4;k++) if(n.outs[k]) c |= (1<<k);
+        c = (c + 1) & 15;
+        return [c&1, (c>>1)&1, (c>>2)&1, (c>>3)&1];
+      }
       return readIn(n, 0);
     });
     for(let i=0;i<ids.length;i++){
       const n = CIRC.byId.get(ids[i]);
       if(n.type === 'SCR') scrApply(n, ds[i]);
       else if(n.type === 'RAM'){ if(ds[i]){ const aw = n.aw||6; n.mem[ds[i].a & ((1<<aw)-1)] = ds[i].d & 255; schedule(n.id); } }
+      else if(n.type === 'REG4' || n.type === 'CNT4'){ for(let k=0;k<4;k++) setOut(n, k, ds[i][k]); }
       else setOut(n, 0, ds[i]);
     }
     run();
@@ -3216,7 +3310,34 @@ const I18N_ROWS = [
 ["仿真语义","Simulation semantics","シミュレーション仕様","시뮬레이션 규칙","Semántica de simulación","Sémantique de simulation","Simulationssemantik","Семантика симуляции"],
 ["为什么它是图灵完备的","Why it is Turing-complete","なぜチューリング完全なのか","왜 튜링 완전한가","Por qué es Turing-completo","Pourquoi il est Turing-complet","Warum es Turing-vollständig ist","Почему это машина Тьюринга"],
 ["信号颜色","Signal colors","信号の色","신호 색상","Colores de señal","Couleurs des signaux","Signalfarben","Цвета сигналов"],
-["单文件 · 离线可用 · 无第三方依赖","Single file · offline · no third-party dependencies","単一ファイル · オフライン · 外部依存なし","단일 파일 · 오프라인 · 외부 의존성 없음","Archivo único · sin conexión · sin dependencias","Fichier unique · hors ligne · sans dépendances","Einzeldatei · offline · ohne Abhängigkeiten","Один файл · офлайн · без зависимостей"]
+["单文件 · 离线可用 · 无第三方依赖","Single file · offline · no third-party dependencies","単一ファイル · オフライン · 外部依存なし","단일 파일 · 오프라인 · 외부 의존성 없음","Archivo único · sin conexión · sin dependencias","Fichier unique · hors ligne · sans dépendances","Einzeldatei · offline · ohne Abhängigkeiten","Один файл · офлайн · без зависимостей"],
+["缓冲器","Buffer","バッファ","버퍼","Búfer","Tampon","Puffer","Буфер"],
+["2 选 1 选择器","2-to-1 mux","2 入力 1 出力マルチプレクサ","2-to-1 선택기","Multiplexor 2 a 1","Multiplexeur 2 vers 1","2-zu-1-Multiplexer","Мультиплексор 2-в-1"],
+["1 路 2 路分配器","1-to-2 demux","1 入力 2 出力デマルチプレクサ","1-to-2 디멀티플렉서","Demultiplexor 1 a 2","Démultiplexeur 1 vers 2","1-zu-2-Demultiplexer","Демультиплексор 1-в-2"],
+["2-4 译码器","2-to-4 decoder","2-4 デコーダ","2-4 디코더","Decodificador 2 a 4","Décodeur 2 vers 4","2-zu-4-Decoder","Дешифратор 2-в-4"],
+["全加器","Full adder","全加算器","전가산기","Sumador completo","Additionneur complet","Volladdierer","Полный сумматор"],
+["4 位比较器","4-bit comparator","4 ビット比較器","4비트 비교기","Comparador de 4 bits","Comparateur 4 bits","4-Bit-Vergleicher","4-битный компаратор"],
+["T 触发器","T flip-flop","T フリップフロップ","T 플립플롭","Biestable T","Bascule T","T-Flipflop","T-триггер"],
+["JK 触发器","JK flip-flop","JK フリップフロップ","JK 플립플롭","Biestable JK","Bascule JK","JK-Flipflop","JK-триггер"],
+["D 锁存器","D latch","D ラッチ","D 래치","Pestillo D","Verrou D","D-Latch","D-защёлка"],
+["4 位寄存器","4-bit register","4 ビットレジスタ","4비트 레지스터","Registro de 4 bits","Registre 4 bits","4-Bit-Register","4-битный регистр"],
+["4 位计数器","4-bit counter","4 ビットカウンタ","4비트 카운터","Contador de 4 bits","Compteur 4 bits","4-Bit-Zähler","4-битный счётчик"],
+["常量 1","Constant 1","定数 1","상수 1","Constante 1","Constante 1","Konstante 1","Константа 1"],
+["常量 0","Constant 0","定数 0","상수 0","Constante 0","Constante 0","Konstante 0","Константа 0"],
+["组合逻辑","Combinational","組み合わせ論","조합 논리","Combinacional","Combinatoire","Kombinatorisch","Комбинационная"],
+["高电平","High","高レベル","하이","Alto","Haut","High","Высокий"],
+["低电平","Low","低レベル","로우","Bajo","Bas","Low","Низкий"],
+["电平触发","Level-triggered","レベルトリガ","레벨 트리거","Por nivel","Sur niveau","Pegelgesteuert","По уровню"],
+["T 翻转","T toggle","T で反転","T 토글","T alterna","T bascule","T toggelt","T переключает"],
+["J/K 控制","J/K control","J/K 制御","J/K 제어","Control J/K","Contrôle J/K","J/K-Steuerung","Управление J/K"],
+["带使能","With enable","イネーブル付き","인에이블 포함","Con habilitación","Avec validation","Mit Enable","С разрешением"],
+["时钟 + 使能 + 复位","Clock + enable + reset","クロック + イネーブル + リセット","클럭 + 인에이블 + 리셋","Reloj + habilitación + reinicio","Horloge + validation + remise à zéro","Takt + Enable + Reset","Такт + разрешение + сброс"],
+["2 位 → 4 路","2 bits → 4 lines","2 ビット → 4 本","2비트 → 4개","2 bits → 4 salidas","2 bits → 4 sorties","2 Bit → 4 Ausgänge","2 бита → 4 выхода"],
+["按键","Button","ボタン","버튼","Botón","Bouton","Taste","Кнопка"],
+["1 按下","Pressed","押下","눌림","Pulsado","Appuyé","Gedrückt","Нажато"],
+["0 松开","Released","離す","뗌","Soltado","Relâché","Losgelassen","Отпущено"],
+["选中元件后采样其输出波形","Select a part to sample its output waveform","部品を選択すると出力波形をサンプリングします","부품을 선택하면 출력 파형을 샘플링합니다","Selecciona una pieza para muestrear su onda de salida","Sélectionnez un composant pour échantillonner sa sortie","Bauteil auswählen, um seine Ausgangskurve abzutasten","Выберите элемент для выборки его выходной волны"],
+["随机种子","Random seed","ランダムシード","랜덤 시드","Semilla aleatoria","Graine aléatoire","Zufallsstartwert","Случайный набор"]
 ];
 const I18N = { en:{}, ja:{}, ko:{}, es:{}, fr:{}, de:{}, ru:{} };
 const LANG_COLS = ['en','ja','ko','es','fr','de','ru'];
@@ -3565,6 +3686,32 @@ function drawLed(n){
   }
 }
 
+function drawBlock(n){
+  const d = DEFS[n.type];
+  const on = !!(n.outs && n.outs.some(v => v));
+  rr(ctx, n.x, n.y, d.w, d.h, 12);
+  ctx.fillStyle = on ? COL.bodyOn : COL.body; ctx.fill();
+  if(on && SET.glow){ ctx.lineWidth = 8; ctx.strokeStyle = 'rgba('+TH.cyRgb+',0.09)'; ctx.stroke(); rr(ctx,n.x,n.y,d.w,d.h,12); }
+  ctx.lineWidth = 1.6; ctx.strokeStyle = on ? COL.edgeOn : COL.edge; ctx.stroke();
+  ctx.font = '600 10px ui-monospace,Consolas,monospace';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = TH.label;
+  ctx.fillText(d.tag, n.x + 8, n.y + 12);
+  if(cam.k > 0.42){
+    ctx.font = '600 9px ui-monospace,Consolas,monospace';
+    for(let i=0;i<insOf(n);i++){
+      const p = pinIn(n, i);
+      ctx.textAlign = 'left'; ctx.fillStyle = '#6d87a4';
+      ctx.fillText(pinLabel(n, i), n.x + 8, p.y);
+    }
+    for(let i=0;i<outsOf(n);i++){
+      const q = pinOut(n, i);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = (n.outs && n.outs[i]) ? '#8ef7ff' : '#6d87a4';
+      ctx.fillText(pinOutLabel(n, i), n.x + d.w - 8, q.y);
+    }
+  }
+}
+
 function drawDff(n){
   const d = DEFS.DFF, on = n.out===1;
   rr(ctx,n.x,n.y,d.w,d.h,12);
@@ -3789,6 +3936,9 @@ function drawNode(n){
     case 'RAM': drawRam(n); break;
     case 'SCR': drawScr(n); break;
     case 'SEG': drawSeg(n); break;
+    case 'BUF': case 'MUX2': case 'DEMUX': case 'DEC24': case 'FADD': case 'CMP4':
+    case 'TFF': case 'JKFF': case 'LATCH': case 'REG4': case 'CNT4': case 'VCC': case 'GND':
+      drawBlock(n); break;
     default: drawGate(n);
   }
   for(let i=0;i<insOf(n);i++){
@@ -4388,14 +4538,24 @@ cv.addEventListener('dblclick', e=>{
 /* ---------------- 元件库 ---------------- */
 const PAL = [
   { t:'输入 / 输出', items:[
-    ['IN','输入开关','0 / 1'], ['CLK','时钟','周期方波'], ['LED','指示灯','观察输出'], ['KEY','按键开关','按下=1 松开=0']
+    ['IN','输入开关','0 / 1'], ['CLK','时钟','周期方波'], ['LED','指示灯','观察输出'], ['KEY','按键开关','按下=1 松开=0'],
+    ['VCC','常量 1','高电平'], ['GND','常量 0','低电平']
   ]},
   { t:'逻辑门', items:[
     ['AND','与门','A · B'], ['OR','或门','A + B'], ['NOT','非门','¬A'],
     ['NAND','与非门','¬(A·B)'], ['NOR','或非门','¬(A+B)'],
-    ['XOR','异或门','A ⊕ B'], ['XNOR','同或门','¬(A⊕B)']
+    ['XOR','异或门','A ⊕ B'], ['XNOR','同或门','¬(A⊕B)'], ['BUF','缓冲器','Y = A']
   ]},
-  { t:'时序 / 存储', items:[ ['DFF','D 触发器','上升沿锁存'], ['ROM','程序存储器','16×8 字节'], ['RAM','数据存储器','16–256 字节，可读写'] ]},
+  { t:'组合逻辑', items:[
+    ['MUX2','2 选 1 选择器','S ? D1 : D0'], ['DEMUX','1 路 2 路分配器','D → Y0 / Y1'],
+    ['DEC24','2-4 译码器','2 位 → 4 路'], ['FADD','全加器','A + B + Cin'], ['CMP4','4 位比较器','EQ / GT / LT']
+  ]},
+  { t:'时序 / 存储', items:[
+    ['DFF','D 触发器','上升沿锁存'], ['LATCH','D 锁存器','电平触发'],
+    ['TFF','T 触发器','T 翻转'], ['JKFF','JK 触发器','J/K 控制'],
+    ['REG4','4 位寄存器','带使能'], ['CNT4','4 位计数器','时钟 + 使能 + 复位'],
+    ['ROM','程序存储器','16×8 字节'], ['RAM','数据存储器','16–256 字节，可读写']
+  ]},
   { t:'显示', items:[ ['SCR','屏幕','光标点阵'], ['SEG','数码管','十六进制'] ]}
 ];
 
@@ -4418,6 +4578,16 @@ function palIcon(t){
     case 'NOR':  return `<svg viewBox="0 0 40 26"><path d="M6 3c10 1 15 5 21 10-6 5-11 9-21 10 5-5 5-15 0-20z"/><circle cx="30" cy="13" r="2.6"/></svg>`;
     case 'XOR':  return `<svg viewBox="0 0 40 26"><path d="M4 3c3 4 3 16 0 20"/><path d="M9 3c10 1 16 5 22 10-6 5-12 9-22 10 5-5 5-15 0-20z"/></svg>`;
     case 'XNOR': return `<svg viewBox="0 0 40 26"><path d="M3 3c3 4 3 16 0 20"/><path d="M8 3c9 1 14 5 20 10-6 5-11 9-20 10 5-5 5-15 0-20z"/><circle cx="30.5" cy="13" r="2.6"/></svg>`;
+    case 'BUF': return `<svg viewBox="0 0 40 26"><path d="M10 3l16 10-16 10z"/></svg>`;
+    case 'MUX2': return `<svg viewBox="0 0 40 26"><rect x="7" y="4" width="26" height="18" rx="3"/><path d="M12 9h7M12 13h7M12 17h7"/></svg>`;
+    case 'DEMUX': return `<svg viewBox="0 0 40 26"><rect x="7" y="4" width="26" height="18" rx="3"/><path d="M12 13h7M24 9h5M24 17h5"/></svg>`;
+    case 'DEC24': return `<svg viewBox="0 0 40 26"><rect x="8" y="4" width="24" height="18" rx="3"/><path d="M12 9h5M12 13h5M23 9h5M23 13h5M23 17h5"/></svg>`;
+    case 'FADD': return `<svg viewBox="0 0 40 26"><rect x="7" y="4" width="26" height="18" rx="3"/><path d="M20 8v10M15 13h10"/></svg>`;
+    case 'CMP4': return `<svg viewBox="0 0 40 26"><rect x="7" y="4" width="26" height="18" rx="3"/><path d="M14 9l4 4-4 4M22 9l4 4-4 4"/></svg>`;
+    case 'TFF': case 'JKFF': case 'LATCH': return `<svg viewBox="0 0 40 26"><rect x="8" y="3" width="24" height="20" rx="3.5"/><path d="M12 13h16"/></svg>`;
+    case 'REG4': case 'CNT4': return `<svg viewBox="0 0 40 26"><rect x="6" y="4" width="28" height="18" rx="3"/><path d="M11 9h6M11 13h6M11 17h6M25 9h4M25 13h4M25 17h4"/></svg>`;
+    case 'VCC': return `<svg viewBox="0 0 40 26"><path d="M20 4v18M14 12h12"/></svg>`;
+    case 'GND': return `<svg viewBox="0 0 40 26"><path d="M20 5v8M11 13h18M14 17h12M17 21h6"/></svg>`;
     default: return '';
   }
 }
@@ -4634,7 +4804,7 @@ function syncUI(){
     if(!n) return;
     document.querySelectorAll('[data-live]').forEach(el=>{
       const idx = +el.dataset.live;
-      const v = idx<0 ? (n.out?1:0) : readIn(n, idx);
+      const v = idx<0 ? (((n.outs||[])[-idx-1])?1:0) : readIn(n, idx);
       if(el.textContent !== String(v)) el.textContent = v;
       el.classList.toggle('one', v===1);
     });
@@ -4679,12 +4849,34 @@ function syncStatus(){
 /* ---------------- 检查器 ---------------- */
 function pinLabel(n, i){
   if(n.type==='DFF') return i===0 ? 'D' : 'CLK';
+  if(n.type==='BUF') return 'A';
+  if(n.type==='MUX2') return ['D0','D1','S'][i] || '?';
+  if(n.type==='DEMUX') return ['D','S'][i] || '?';
+  if(n.type==='DEC24') return 'A' + i;
+  if(n.type==='FADD') return ['A','B','Cin'][i] || '?';
+  if(n.type==='CMP4') return i < 4 ? 'A'+i : 'B'+(i-4);
+  if(n.type==='TFF') return ['T','CLK'][i] || '?';
+  if(n.type==='JKFF') return ['J','K','CLK'][i] || '?';
+  if(n.type==='LATCH') return ['D','EN'][i] || '?';
+  if(n.type==='REG4') return i < 4 ? 'D'+i : (i===4 ? 'CLK' : 'EN');
+  if(n.type==='CNT4') return ['CLK','EN','RST'][i] || '?';
+  if(n.type==='VCC' || n.type==='GND') return '';
   if(n.type==='ROM') return 'A' + i;
   if(n.type==='SCR') return ['X+','X-','Y+','Y-','D','S','CLK'][i] || ('IN'+i);
   if(n.type==='SEG') return 'D' + (i>>2) + '.' + (i&3);
   if(n.type==='RAM'){ const aw = n.aw||6; return i < aw ? 'A'+i : i < aw+8 ? 'D'+(i-aw) : i===aw+8 ? 'WE' : 'CLK'; }
   if(n.type==='KEY') return 'Y';
   return '输入 ' + String.fromCharCode(65 + i);
+}
+function pinOutLabel(n, i){
+  if(n.type==='DEMUX' || n.type==='DEC24') return 'Y' + i;
+  if(n.type==='FADD') return i===0 ? 'S' : 'Cout';
+  if(n.type==='CMP4') return ['EQ','GT','LT'][i] || '?';
+  if(n.type==='REG4' || n.type==='CNT4') return 'Q' + i;
+  if(n.type==='VCC') return '1';
+  if(n.type==='GND') return '0';
+  if(n.type==='BUF' || n.type==='MUX2') return 'Y';
+  return 'Q' + i;
 }
 function nodeName(n){
   const t = DEFS[n.type].name;
@@ -4730,7 +4922,16 @@ function renderInspector(){
       html += `<div class="io-row"><span>${name}</span><span class="v ${readIn(n,i)?'one':''}" data-live="${i}">${readIn(n,i)}</span></div>`;
     }
     if(d.outs===1) html += `<div class="io-row"><span>输出 Q</span><span class="v ${n.out?'one':''}" data-live="-1">${n.out}</span></div>`;
-    else if(d.outs>1) html += `<div class="io-row"><span>数据 D0-D${d.outs-1}</span><span class="v ${(n.outs||[]).some(Boolean)?'one':''}" data-multi="1">${(n.outs||[]).map(v=>v||0).join('')}</span></div>`;
+    else if(d.outs>1){
+      if(n.type==='ROM' || n.type==='RAM'){
+        html += `<div class="io-row"><span>数据 D0-D${d.outs-1}</span><span class="v ${(n.outs||[]).some(Boolean)?'one':''}" data-multi="1">${(n.outs||[]).map(v=>v||0).join('')}</span></div>`;
+      } else {
+        for(let oi=0; oi<outsOf(n); oi++){
+          const v = (n.outs||[])[oi] ? 1 : 0;
+          html += `<div class="io-row"><span>${pinOutLabel(n,oi)}</span><span class="v ${v?'one':''}" data-live="${-1-oi}">${v}</span></div>`;
+        }
+      }
+    }
   }
 
   if(n.type==='ROM'){
@@ -4911,10 +5112,12 @@ function showCtx(html, cx, cy){
   ctxEl.style.top  = Math.max(8, y) + 'px';
 }
 const ADD_ITEMS = [
-  ['IN','输入开关'],['CLK','时钟'],['LED','指示灯'],
-  ['AND','与门'],['OR','或门'],['NOT','非门'],
-  ['NAND','与非门'],['NOR','或非门'],['XOR','异或门'],['XNOR','同或门'],
-  ['DFF','D 触发器'],['ROM','程序存储器'],['SCR','屏幕'],['SEG','数码管']
+  ['IN','输入开关'],['CLK','时钟'],['LED','指示灯'],['KEY','按键开关'],
+  ['AND','与门'],['OR','或门'],['NOT','非门'],['NAND','与非门'],['NOR','或非门'],['XOR','异或门'],['XNOR','同或门'],['BUF','缓冲器'],
+  ['VCC','常量 1'],['GND','常量 0'],
+  ['MUX2','2 选 1 选择器'],['DEMUX','1 路 2 路分配器'],['DEC24','2-4 译码器'],['FADD','全加器'],['CMP4','4 位比较器'],
+  ['DFF','D 触发器'],['LATCH','D 锁存器'],['TFF','T 触发器'],['JKFF','JK 触发器'],['REG4','4 位寄存器'],['CNT4','4 位计数器'],
+  ['ROM','程序存储器'],['RAM','数据存储器'],['SCR','屏幕'],['SEG','数码管']
 ];
 function openAddCtx(cx, cy){
   showCtx('<div class="ct-title">添加元件</div><div class="ct-grid">' +
@@ -5204,6 +5407,12 @@ function aiSystemPrompt(){
     'JSON 格式：{"v":1,"nodes":[{"id":"n1","type":"AND","x":100,"y":100,"label":"与门"}],"wires":[{"from":"n1","fromPort":0,"to":"n2","toPort":0}]}。' +
     '可用元件 type（入/出引脚数）：' + pins + '。' +
     'DFF 引脚：入0=D，入1=CLK，出0=Q。SCR 引脚：入0=X+，入1=X-，入2=Y+，入3=Y-，入4=D，入5=S，入6=CLK。' +
+    'BUF：入0=A，出0=Y。MUX2：入0=D0，入1=D1，入2=S，出0=Y（S=1 选 D1）。DEMUX：入0=D，入1=S，出0=Y0，出1=Y1。' +
+    'DEC24：入0=A0，入1=A1，出0..3=Y0..Y3（独热）。FADD：入0=A，入1=B，入2=Cin，出0=S，出1=Cout。' +
+    'CMP4：入0..3=A0..A3，入4..7=B0..B3，出0=EQ，出1=GT，出2=LT。' +
+    'TFF：入0=T，入1=CLK，出0=Q（T=1 时每个上升沿翻转）。JKFF：入0=J，入1=K，入2=CLK，出0=Q（00 保持、01 复位、10 置位、11 翻转）。' +
+    'LATCH：入0=D，入1=EN，出0=Q（EN=1 透明，EN=0 保持）。REG4：入0..3=D0..D3，入4=CLK，入5=EN，出0..3=Q0..Q3。' +
+    'CNT4：入0=CLK，入1=EN，入2=RST，出0..3=Q0..Q3（4 位二进制计数）。VCC/GND：出0=常量 1/0。' +
     'SEG 入0..入3=四个 4 位十六进制数（低位在前），可由 digits 指定位数。RAM 引脚：A0..A(aw-1), D0..D7, WE, CLK；可给 words 和 cells 初始数据。' +
     'CLK 可给 hz。坐标 x/y 可省略或给整数；每个输入引脚只能接一根线，输出可扇出。' +
     '禁止使用 ROM 元件（项目规则：不许预烧 ROM）；确实需要存储时用 DFF、RAM 或门电路。' +

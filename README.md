@@ -34,6 +34,19 @@ turing-lab.html?p=r110&run=1
 | 时钟 | 周期性方波，「运行」时自动翻转，「单步」可手动给一个脉冲 |
 | 与 / 或 / 非 / 与非 / 或非 / 异或 / 同或 | 标准 ANSI 符号绘制，两个输入（非门一个） |
 | D 触发器 | 上升沿同步采样，带 D / CLK 引脚 |
+| 按键开关 | 0 入 1 出，按住输出 1、松开输出 0（瞬时触点） |
+| 缓冲器 | 1 入 1 出，Y = A |
+| 常量 1 / 常量 0 | 无输入，输出固定高/低电平 |
+| 2 选 1 选择器（MUX2） | 入 D0 / D1 / S，S=1 选 D1，出 Y |
+| 1 路 2 路分配器（DEMUX） | 入 D / S，出 Y0 / Y1 |
+| 2-4 译码器 | 2 位输入，4 路独热输出 Y0..Y3 |
+| 全加器 | A / B / Cin → S / Cout |
+| 4 位比较器 | A0..A3、B0..B3 → EQ / GT / LT |
+| D 锁存器 | EN=1 透明、EN=0 保持 |
+| T 触发器 | CLK 上升沿：T=1 翻转、T=0 保持 |
+| JK 触发器 | CLK 上升沿：00 保持 / 01 复位 / 10 置位 / 11 翻转 |
+| 4 位寄存器（REG4） | D0..D3、CLK、EN → Q0..Q3；上升沿且 EN=1 时锁存 |
+| 4 位计数器（CNT4） | CLK、EN、RST → Q0..Q3；RST 为高时清零 |
 | 程序存储器 ROM | 16 字 × 8 位，4 位地址进、8 位数据出（多输出端口），内容随电路存档 |
 | 指示灯 | 观察任意节点的电平 |
 | 屏幕 | **光标点阵屏**：7 个引脚 —— `X+ / X- / Y+ / Y-` 走光标，`D` 点亮、`S` 熄灭当前像素，`CLK` 清屏；尺寸 2–16 |
@@ -621,7 +634,7 @@ node verify-transistors.js preset8086 8086-transistors.json   # 1,024 个器件
 附带四套自动化验证，都是用 Node 直接跑：
 
 ```bash
-node verify-core.js         # 仿真内核：187 条断言
+node verify-core.js         # 仿真内核：225 条断言
 node verify-ui.js           # 真实交互：79 条断言（调用本机 Edge/Chrome 无头运行）
 node verify-layout.js       # 布局：31 个预设、13370 个元件，任意两个元件不许显著重叠
 node verify-transistors.js  # 晶体管级：652 / 1,024 个器件，组合单元真值表 + DFF 结构
@@ -656,7 +669,7 @@ Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、
 
 ```
 turing-lab.html       交付物本体：单文件模拟器（约 203 KB，无外部依赖）
-verify-core.js        仿真内核验证（Node，187 断言）
+verify-core.js        仿真内核验证（Node，225 断言）
 verify-ui.js          交互验证（Node + 本机 Edge/Chrome，85 断言）
 verify-layout.js      布局验证（Node，31 个预设 / 13370 个元件无重叠）
 verify-transistors.js 晶体管级展开与验证（Node，652 个器件 / 9 断言）
@@ -730,4 +743,6 @@ README.md             本文件
 - 邮箱：yxm2026djdl@qq.com
 - 许可：MIT License（见 [LICENSE](LICENSE)）
 
+> **AI 生成电路** 的 system prompt 会自动把元件库里的全部可用类型（包括上面新增的缓冲器、MUX2、DEMUX、DEC24、FADD、CMP4、TFF、JKFF、LATCH、REG4、CNT4、VCC、GND）连同各自引脚编号和行为说明一起发给模型；**ROM 被明确禁止**（项目规则：不许预烧 ROM）。
+>
 > 本项目的 AI 生成电路功能会在浏览器里直接调用你配置的 DeepSeek API；API Key 只保存在浏览器 sessionStorage（关闭标签页即清除），不会提交到本仓库，也不会写入导出的 `.dlym` 文件。

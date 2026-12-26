@@ -908,6 +908,149 @@ applyModel(presetX86v2());
   assert(D('CF').out === 0 && D('OF').out === 0, '8086 v2：移位后的 CF/OF');
   /* 段寄存器 8E/8C：MOV AX,SI; MOV ES,AX; MOV AX,ES */
 }
+/* 29. 基本元件库全覆盖：BUF/MUX2/DEMUX/DEC24/FADD/CMP4/TFF/JKFF/LATCH/REG4/CNT4/VCC/GND */
+{
+  const L = (l) => CIRC.nodes.find(n => n.label === l);
+  const SI = (l, v) => setInput(L(l), v);
+  const OT = (l) => { const n = L(l); return n.type === 'LED' ? (n.on ? 1 : 0) : (n.out ? 1 : 0); };
+  const OS = (l) => L(l).outs.map(v => v ? 1 : 0);
+
+  /* BUF */
+  {
+    const b = new B();
+    const a = b.n('IN', 0, 0, 'A', 1), buf = b.n('BUF', 200, 0, 'BUF'), led = b.n('LED', 400, 0, 'L');
+    b.w(a, buf, 0); b.w(buf, led, 0);
+    applyModel(b.done());
+    assert(OT('L') === 1, '缓冲器：A=1 → Y=1');
+    SI('A', 0); assert(OT('L') === 0, '缓冲器：A=0 → Y=0');
+  }
+  /* MUX2 */
+  {
+    const b = new B();
+    const d0 = b.n('IN', 0, 0, 'D0', 1), d1 = b.n('IN', 0, 80, 'D1', 0), s = b.n('IN', 0, 160, 'S', 0);
+    const m = b.n('MUX2', 200, 0, 'M'), led = b.n('LED', 400, 0, 'L');
+    b.w(d0, m, 0); b.w(d1, m, 1); b.w(s, m, 2); b.w(m, led, 0);
+    applyModel(b.done());
+    assert(OT('L') === 1, 'MUX2：S=0 选 D0');
+    SI('S', 1); assert(OT('L') === 0, 'MUX2：S=1 选 D1');
+    SI('D0', 0); SI('D1', 1); assert(OT('L') === 1, 'MUX2：S=1、D1=1 → Y=1');
+  }
+  /* DEMUX */
+  {
+    const b = new B();
+    const d = b.n('IN', 0, 0, 'D', 1), s = b.n('IN', 0, 80, 'S', 0);
+    const m = b.n('DEMUX', 200, 0, 'DEM');
+    b.w(d, m, 0); b.w(s, m, 1);
+    applyModel(b.done());
+    assert(OS('DEM').join('') === '10', 'DEMUX：S=0 送 Y0');
+    SI('S', 1); assert(OS('DEM').join('') === '01', 'DEMUX：S=1 送 Y1');
+  }
+  /* DEC24 */
+  {
+    const b = new B();
+    const a0 = b.n('IN', 0, 0, 'A0', 0), a1 = b.n('IN', 0, 80, 'A1', 0);
+    const dec = b.n('DEC24', 200, 0, 'DEC');
+    b.w(a0, dec, 0); b.w(a1, dec, 1);
+    applyModel(b.done());
+    const t = [[0,0,'1000'],[1,0,'0100'],[0,1,'0010'],[1,1,'0001']];
+    for(const [x,y,e] of t){ SI('A0', x); SI('A1', y); assert(OS('DEC').join('') === e, 'DEC24：'+x+y+' → '+e); }
+  }
+  /* FADD */
+  {
+    const b = new B();
+    const a = b.n('IN', 0, 0, 'A', 0), bb = b.n('IN', 0, 80, 'B', 0), c = b.n('IN', 0, 160, 'C', 0);
+    const f = b.n('FADD', 200, 0, 'F');
+    b.w(a, f, 0); b.w(bb, f, 1); b.w(c, f, 2);
+    applyModel(b.done());
+    for(let x=0;x<8;x++){
+      SI('A', x&1); SI('B', (x>>1)&1); SI('C', (x>>2)&1);
+      const sum = ((x&1)+((x>>1)&1)+((x>>2)&1));
+      assert(OS('F').join('') === ((sum&1)?'1':'0') + ((sum>>1)?'1':'0'), '全加器：组合 '+x);
+    }
+  }
+  /* CMP4 */
+  {
+    const b = new B();
+    const aa = [], bb = [];
+    for(let i=0;i<4;i++) aa.push(b.n('IN', 0, i*60, 'A'+i, 0));
+    for(let i=0;i<4;i++) bb.push(b.n('IN', 0, 300+i*60, 'B'+i, 0));
+    const c = b.n('CMP4', 200, 0, 'CMP');
+    for(let i=0;i<4;i++) b.w(aa[i], c, i);
+    for(let i=0;i<4;i++) b.w(bb[i], c, 4+i);
+    applyModel(b.done());
+    const setv = (pfx, v) => { for(let i=0;i<4;i++) SI(pfx+i, (v>>i)&1); };
+    setv('A', 0xA); setv('B', 0x7); assert(OS('CMP').join('') === '010', '4 位比较器：A>B');
+    setv('A', 5); setv('B', 5); assert(OS('CMP').join('') === '100', '4 位比较器：A=B');
+    setv('A', 3); setv('B', 9); assert(OS('CMP').join('') === '001', '4 位比较器：A<B');
+  }
+  /* TFF */
+  {
+    const b = new B();
+    const tt = b.n('IN', 0, 0, 'T', 1), ck = b.n('CLK', 0, 80, 'CLK'), ff = b.n('TFF', 200, 0, 'TFF');
+    b.w(tt, ff, 0); b.w(ck, ff, 1);
+    applyModel(b.done());
+    clockPulse(); assert(OS('TFF')[0] === 1, 'T 触发器：T=1 第一拍翻转 → 1');
+    clockPulse(); assert(OS('TFF')[0] === 0, 'T 触发器：第二拍翻转 → 0');
+    SI('T', 0); clockPulse(); assert(OS('TFF')[0] === 0, 'T 触发器：T=0 保持 0');
+  }
+  /* JKFF */
+  {
+    const b = new B();
+    const j = b.n('IN', 0, 0, 'J', 0), k = b.n('IN', 0, 80, 'K', 0), ck = b.n('CLK', 0, 160, 'CLK');
+    const ff = b.n('JKFF', 200, 0, 'JK');
+    b.w(j, ff, 0); b.w(k, ff, 1); b.w(ck, ff, 2);
+    applyModel(b.done());
+    clockPulse(); assert(OS('JK')[0] === 0, 'JK：00 保持');
+    SI('J', 1); clockPulse(); assert(OS('JK')[0] === 1, 'JK：10 置位');
+    SI('J', 0); SI('K', 1); clockPulse(); assert(OS('JK')[0] === 0, 'JK：01 复位');
+    SI('J', 1); SI('K', 1); clockPulse(); assert(OS('JK')[0] === 1, 'JK：11 翻转');
+  }
+  /* LATCH */
+  {
+    const b = new B();
+    const d = b.n('IN', 0, 0, 'D', 0), en = b.n('IN', 0, 80, 'EN', 0), lt = b.n('LATCH', 200, 0, 'LT');
+    b.w(d, lt, 0); b.w(en, lt, 1);
+    applyModel(b.done());
+    SI('EN', 1); SI('D', 1); assert(OS('LT')[0] === 1, 'D 锁存器：EN=1 透明');
+    SI('EN', 0); SI('D', 0); assert(OS('LT')[0] === 1, 'D 锁存器：EN=0 保持');
+    SI('EN', 1); assert(OS('LT')[0] === 0, 'D 锁存器：重新使能后跟随 D');
+  }
+  /* REG4 */
+  {
+    const b = new B();
+    const ds = [];
+    for(let i=0;i<4;i++) ds.push(b.n('IN', 0, i*60, 'D'+i, 0));
+    const en = b.n('IN', 0, 260, 'EN', 1), ck = b.n('CLK', 0, 320, 'CLK');
+    const rg = b.n('REG4', 200, 0, 'RG');
+    for(let i=0;i<4;i++) b.w(ds[i], rg, i);
+    b.w(en, rg, 5); b.w(ck, rg, 4);
+    applyModel(b.done());
+    const setv = (v) => { for(let i=0;i<4;i++) SI('D'+i, (v>>i)&1); };
+    setv(0xA); clockPulse(); assert(OS('RG').join('') === '0101', '4 位寄存器：写入 0xA');
+    setv(0x3); SI('EN', 0); clockPulse(); assert(OS('RG').join('') === '0101', '4 位寄存器：EN=0 保持');
+    SI('EN', 1); clockPulse(); assert(OS('RG').join('') === '1100', '4 位寄存器：再次使能写入 0x3');
+  }
+  /* CNT4 */
+  {
+    const b = new B();
+    const en = b.n('IN', 0, 0, 'EN', 1), rst = b.n('IN', 0, 80, 'RST', 0), ck = b.n('CLK', 0, 160, 'CLK');
+    const ct = b.n('CNT4', 200, 0, 'CT');
+    b.w(ck, ct, 0); b.w(en, ct, 1); b.w(rst, ct, 2);
+    applyModel(b.done());
+    clockPulse(); clockPulse(); clockPulse();
+    assert(OS('CT').join('') === '1100', '4 位计数器：3 拍后为 3（Q3..Q0=0011?）');
+    SI('RST', 1); assert(OS('CT').join('') === '0000', '4 位计数器：RST 清零');
+  }
+  /* VCC/GND */
+  {
+    const b = new B();
+    const v = b.n('VCC', 0, 0, 'V'), g = b.n('GND', 0, 80, 'G'), l1 = b.n('LED', 200, 0, 'L1'), l2 = b.n('LED', 200, 80, 'L2');
+    b.w(v, l1, 0); b.w(g, l2, 0);
+    applyModel(b.done());
+    assert(OT('L1') === 1 && OT('L2') === 0, '常量：VCC=1，GND=0');
+  }
+}
+
 /* 18. 全部预设都能载入并稳定 */
 for(const p of PRESETS){
   applyModel(p.build({cells:10}));
