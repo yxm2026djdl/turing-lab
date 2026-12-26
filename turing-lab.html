@@ -23,6 +23,9 @@
 .hzrow{align-items:center}
 .hzrow input[type=range]{width:190px;accent-color:var(--cy);cursor:pointer}
 .hzrow em{color:var(--cy);font:12px ui-monospace,Consolas,monospace;min-width:52px;text-align:right}
+.langsel{background:#07101c;color:var(--txt);border:1px solid var(--line2);border-radius:7px;padding:5px 8px;font:11.5px var(--mono);outline:none}
+.langsel:focus{border-color:var(--cy)}
+#setLangNow{color:var(--cy);font:12px ui-monospace,Consolas,monospace}
 :root{
   --bg:#060a12; --panel:#0a1120; --panel2:#0c1526;
   --line:#16233a; --line2:#1e3049;
@@ -3031,13 +3034,261 @@ const COL = {
 };
 
 /* ---------------- 设置：接线方式 / 主配色 / 画质 ---------------- */
-const SET = { wire:'curve', theme:'blue', dpr:1, aa:true, grid:true, glow:true, flow:true, perf:false, hzCap:40,
+const SET = { wire:'curve', theme:'blue', dpr:1, aa:true, grid:true, glow:true, flow:true, perf:false, hzCap:40, lang:'zh',
   dsKey:'', dsModel:'deepseek-chat', dsBase:'https://api.deepseek.com' };
 try{
   const sv = JSON.parse(localStorage.getItem('turinglab.settings') || 'null');
-  if(sv && typeof sv === 'object') Object.assign(SET, sv);
+  if(sv && typeof sv === 'object'){
+    Object.assign(SET, sv);
+    /* 安全：旧版把 API Key 存在 localStorage，升级后立刻清掉，只保留在 sessionStorage */
+    if('dsKey' in sv){
+      delete SET.dsKey; delete sv.dsKey;
+      try{ localStorage.setItem('turinglab.settings', JSON.stringify(sv)); }catch(_){}
+    }
+  }
   SET.hzCap = Math.max(20, Math.min(5000, +SET.hzCap || 40));
+  const sk = sessionStorage.getItem('turinglab.dsKey');
+  if(sk) SET.dsKey = sk;
 }catch(e){}
+/* ---------- 语言包（8 种）：zh 为键，其余按列 ---------- */
+const LANG_NAMES = { zh:'简体中文', en:'English', ja:'日本語', ko:'한국어', es:'Español', fr:'Français', de:'Deutsch', ru:'Русский' };
+const I18N_ROWS = [
+["图灵实验室","Turing Lab","チューリング・ラボ","튜링 연구소","Laboratorio Turing","Laboratoire Turing","Turing-Labor","Лаборатория Тьюринга"],
+["预设电路","Preset circuit","プリセット回路","프리셋 회로","Circuito predefinido","Circuit prédéfini","Schaltungsvorlage","Предустановленная схема"],
+["运行 / 暂停（空格）","Run / Pause (Space)","実行 / 一時停止（スペース）","실행 / 일시정지 (Space)","Ejecutar / Pausar (Espacio)","Exécuter / Pause (Espace)","Start / Pause (Leertaste)","Запуск / Пауза (Пробел)"],
+["运行","Run","実行","실행","Ejecutar","Exécuter","Start","Запуск"],
+["暂停","Pause","一時停止","일시정지","Pausar","Pause","Pause","Пауза"],
+["单步时钟（T）","Step clock (T)","クロックを1歩進める (T)","클럭 한 칸 진행 (T)","Avanzar reloj (T)","Avancer horloge (T)","Takt schrittweise (T)","Шаг такта (T)"],
+["单步","Step","1ステップ","한 단계","Paso","Pas","Schritt","Шаг"],
+["复位电路状态（R）","Reset circuit (R)","回路をリセット (R)","회로 초기화 (R)","Reiniciar circuito (R)","Réinitialiser circuit (R)","Schaltung zurücksetzen (R)","Сброс схемы (R)"],
+["复位","Reset","リセット","초기화","Reiniciar","Réinitialiser","Zurücksetzen","Сброс"],
+["时钟","Clock","クロック","클럭","Reloj","Horloge","Takt","Такт"],
+["保存电路 .dlym","Save circuit .dlym","回路を保存 .dlym","회로 저장 .dlym","Guardar circuito .dlym","Enregistrer circuit .dlym","Schaltung speichern .dlym","Сохранить схему .dlym"],
+["打开电路 .dlym","Open circuit .dlym","回路を開く .dlym","회로 열기 .dlym","Abrir circuito .dlym","Ouvrir circuit .dlym","Schaltung öffnen .dlym","Открыть схему .dlym"],
+["导出 PNG","Export PNG","PNG 出力","PNG 내보내기","Exportar PNG","Exporter PNG","PNG exportieren","Экспорт PNG"],
+["清空画布","Clear canvas","キャンバスを消去","캔버스 비우기","Limpiar lienzo","Effacer le canevas","Zeichenfläche leeren","Очистить холст"],
+["设置：接线方式 / 配色 / 画质","Settings: wiring / colors / quality","設定: 配線 / 配色 / 画質","설정: 배선 / 색상 / 화질","Ajustes: cableado / colores / calidad","Réglages : câblage / couleurs / qualité","Einstellungen: Verdrahtung / Farben / Qualität","Настройки: проводка / цвета / качество"],
+["使用说明（?）","Help (?)","使い方 (?)","사용법 (?)","Ayuda (?)","Aide (?)","Hilfe (?)","Справка (?)"],
+["打开 AI 生成电路对话","Open AI circuit chat","AI 回路生成チャットを開く","AI 회로 생성 채팅 열기","Abrir chat de circuitos IA","Ouvrir le chat IA de circuits","KI-Schaltungsdialog öffnen","Открыть чат ИИ для схем"],
+["AI 生成电路","AI circuit","AI 回路生成","AI 회로 생성","Circuito IA","Circuit IA","KI-Schaltung","Схема с ИИ"],
+["缩小","Zoom out","縮小","축소","Alejar","Zoom arrière","Verkleinern","Уменьшить"],
+["适应视图（F）","Fit view (F)","全体表示 (F)","전체 보기 (F)","Ajustar vista (F)","Ajuster la vue (F)","Ansicht anpassen (F)","По размеру (F)"],
+["适应视图","Fit view","全体表示","전체 보기","Ajustar vista","Ajuster la vue","Ansicht anpassen","По размеру"],
+["放大","Zoom in","拡大","확대","Acercar","Zoom avant","Vergrößern","Увеличить"],
+["拖拽元件放置","Drag a part to place","部品をドラッグして配置","부품을 끌어서 배치","Arrastra una pieza para colocar","Glisser un composant pour placer","Bauteil zum Platzieren ziehen","Перетащите элемент для установки"],
+["拖端口连线","Drag ports to wire","端子をドラッグして配線","포트를 끌어서 연결","Arrastra puertos para cablear","Glisser les ports pour câbler","Anschlüsse zum Verdrahten ziehen","Тяните выводы для соединения"],
+["点击输入切换","Click inputs to toggle","入力をクリックして切替","입력을 클릭해 전환","Clic en entradas para alternar","Cliquer sur les entrées pour basculer","Eingänge zum Umschalten klicken","Нажмите вход, чтобы переключить"],
+["滚轮缩放","Scroll to zoom","ホイールで拡大縮小","휠로 확대/축소","Rueda para zoom","Molette pour zoomer","Mausrad zum Zoomen","Колесо для масштаба"],
+["电路状态","Circuit status","回路の状態","회로 상태","Estado del circuito","État du circuit","Schaltungsstatus","Состояние схемы"],
+["元件","Parts","部品","부품","Piezas","Composants","Bauteile","Элементы"],
+["连线","Wires","配線","배선","Cables","Fils","Leitungen","Провода"],
+["时钟脉冲","Clock pulses","クロックパルス","클럭 펄스","Pulsos de reloj","Impulsions d horloge","Taktimpulse","Тактовые импульсы"],
+["收敛","Convergence","収束","수렴","Convergencia","Convergence","Konvergenz","Сходимость"],
+["稳定","Stable","安定","안정","Estable","Stable","Stabil","Устойчиво"],
+["振荡","Oscillating","発振","발진","Oscilando","Oscillation","Schwingt","Колебания"],
+["选中元件","Selected part","選択中の部品","선택한 부품","Pieza seleccionada","Composant sélectionné","Ausgewähltes Bauteil","Выбранный элемент"],
+["未选中元件","No part selected","部品未選択","선택된 부품 없음","Ninguna pieza seleccionada","Aucun composant sélectionné","Kein Bauteil ausgewählt","Элемент не выбран"],
+["点击画布上的元件查看真值表","Click a part on the canvas to see its truth table","キャンバス上の部品をクリックして真理値表を表示","캔버스의 부품을 클릭해 진리표 보기","Haz clic en una pieza del lienzo para ver su tabla de verdad","Cliquer sur un composant pour voir sa table de vérité","Bauteil auf der Zeichenfläche für die Wahrheitstabelle anklicken","Нажмите элемент на холсте, чтобы увидеть таблицу истинности"],
+["示波器","Oscilloscope","オシロスコープ","오실로스코프","Osciloscopio","Oscilloscope","Oszilloskop","Осциллограф"],
+["选中信号","Selected signal","選択信号","선택 신호","Señal seleccionada","Signal sélectionné","Ausgewähltes Signal","Выбранный сигнал"],
+["磁带 · 时空图","Tape · space-time","テープ · 時空図","테이프 · 시공간도","Cinta · espacio-tiempo","Bande · espace-temps","Band · Raum-Zeit","Лента · пространство-время"],
+["逻辑 1","Logic 1","論理 1","논리 1","Lógica 1","Logique 1","Logik 1","Логика 1"],
+["说明","Notes","説明","설명","Notas","Notes","Hinweise","Примечания"],
+["缩放","Zoom","ズーム","확대/축소","Zoom","Zoom","Zoom","Масштаб"],
+["撤销","Undo","元に戻す","실행 취소","Deshacer","Annuler","Rückgängig","Отменить"],
+["删除","Delete","削除","삭제","Eliminar","Supprimer","Löschen","Удалить"],
+["帮助","Help","ヘルプ","도움말","Ayuda","Aide","Hilfe","Справка"],
+["就绪","Ready","準備完了","준비됨","Listo","Prêt","Bereit","Готово"],
+["电路正在振荡","Circuit is oscillating","回路が発振しています","회로가 발진 중입니다","El circuito está oscilando","Le circuit oscille","Schaltung schwingt","Схема колеблется"],
+["运行中","Running","実行中","실행 중","En ejecución","En cours","Läuft","Выполняется"],
+["虚拟","Virtual","仮想","가상","Virtual","Virtuel","Virtuell","Виртуальный"],
+["拍/帧","steps/frame","ステップ/フレーム","스텝/프레임","pasos/fotograma","pas/image","Schritte/Bild","шагов/кадр"],
+["输入 / 输出","Input / Output","入力 / 出力","입력 / 출력","Entrada / Salida","Entrée / Sortie","Eingang / Ausgang","Вход / Выход"],
+["输入开关","Input switch","入力スイッチ","입력 스위치","Interruptor de entrada","Interrupteur d entrée","Eingangsschalter","Входной переключатель"],
+["指示灯","LED","ランプ","표시등","LED","LED","LED","Светодиод"],
+["按键开关","Button","ボタン","버튼","Botón","Bouton","Taste","Кнопка"],
+["逻辑门","Logic gates","論理ゲート","논리 게이트","Puertas lógicas","Portes logiques","Logikgatter","Логические элементы"],
+["与门","AND gate","AND ゲート","AND 게이트","Puerta AND","Porte AND","AND-Gatter","Элемент И"],
+["或门","OR gate","OR ゲート","OR 게이트","Puerta OR","Porte OR","OR-Gatter","Элемент ИЛИ"],
+["非门","NOT gate","NOT ゲート","NOT 게이트","Puerta NOT","Porte NOT","NOT-Gatter","Элемент НЕ"],
+["与非门","NAND gate","NAND ゲート","NAND 게이트","Puerta NAND","Porte NAND","NAND-Gatter","Элемент И-НЕ"],
+["或非门","NOR gate","NOR ゲート","NOR 게이트","Puerta NOR","Porte NOR","NOR-Gatter","Элемент ИЛИ-НЕ"],
+["异或门","XOR gate","XOR ゲート","XOR 게이트","Puerta XOR","Porte XOR","XOR-Gatter","Элемент Искл. ИЛИ"],
+["同或门","XNOR gate","XNOR ゲート","XNOR 게이트","Puerta XNOR","Porte XNOR","XNOR-Gatter","Элемент Искл. ИЛИ-НЕ"],
+["时序 / 存储","Sequential / Memory","順序 / 記憶","순차 / 메모리","Secuencial / Memoria","Séquentiel / Mémoire","Sequenziell / Speicher","Последовательные / Память"],
+["D 触发器","D flip-flop","D フリップフロップ","D 플립플롭","Biestable D","Bascule D","D-Flipflop","D-триггер"],
+["程序存储器","Program ROM","プログラム ROM","프로그램 ROM","ROM de programa","ROM programme","Programm-ROM","ПЗУ программы"],
+["数据存储器","Data RAM","データ RAM","데이터 RAM","RAM de datos","RAM données","Daten-RAM","ОЗУ данных"],
+["显示","Display","表示","표시","Pantalla","Affichage","Anzeige","Дисплей"],
+["屏幕","Screen","スクリーン","화면","Pantalla","Écran","Bildschirm","Экран"],
+["数码管","7-segment","7セグメント","7세그먼트","7 segmentos","7 segments","7-Segment","7-сегментный"],
+["周期方波","Square wave","方形波","구형파","Onda cuadrada","Onde carrée","Rechteckwelle","Прямоугольный сигнал"],
+["观察输出","Observe output","出力を観察","출력 관찰","Observar salida","Observer la sortie","Ausgang beobachten","Наблюдать выход"],
+["按下=1 松开=0","Press=1 Release=0","押す=1 離す=0","누름=1 뗌=0","Pulsar=1 Soltar=0","Appuyer=1 Relâcher=0","Drücken=1 Loslassen=0","Нажато=1 Отпущено=0"],
+["上升沿锁存","Rising-edge latch","立ち上がりエッジでラッチ","상승 에지 래치","Captura por flanco de subida","Capture sur front montant","Speichert bei steigender Flanke","Защёлка по фронту"],
+["16×8 字节","16×8 bytes","16×8 バイト","16×8 바이트","16×8 bytes","16×8 octets","16×8 Bytes","16×8 байт"],
+["16–256 字节，可读写","16–256 bytes, read/write","16–256 バイト、読み書き可","16–256 바이트, 읽기/쓰기","16–256 bytes, lectura/escritura","16–256 octets, lecture/écriture","16–256 Bytes, lesen/schreiben","16–256 байт, чтение/запись"],
+["光标点阵","Cursor matrix","カーソルドットマトリクス","커서 도트 매트릭스","Matriz con cursor","Matrice à curseur","Cursor-Matrix","Матрица с курсором"],
+["十六进制","Hexadecimal","16進数","16진수","Hexadecimal","Hexadécimal","Hexadezimal","Шестнадцатеричный"],
+["拖到画布，或点击后再点击画布放置","Drag to the canvas, or click then click the canvas","キャンバスへドラッグ、またはクリック後にキャンバスをクリックして配置","캔버스로 끌거나 클릭 후 캔버스를 클릭해 배치","Arrastra al lienzo, o haz clic y luego clic en el lienzo","Glisser sur le canevas, ou cliquer puis cliquer sur le canevas","Auf die Zeichenfläche ziehen oder klicken und dann auf die Zeichenfläche klicken","Перетащите на холст или нажмите и затем нажмите на холст"],
+["点击画布放置","Click canvas to place","キャンバスをクリックして配置","캔버스를 클릭해 배치","Clic en el lienzo para colocar","Cliquer sur le canevas pour placer","Auf die Zeichenfläche klicken zum Platzieren","Нажмите на холст для установки"],
+["导线","Wire","配線","배선","Cable","Fil","Leitung","Провод"],
+["源","Source","ソース","소스","Origen","Source","Quelle","Источник"],
+["目标","Target","ターゲット","대상","Destino","Cible","Ziel","Цель"],
+["当前电平","Current level","現在のレベル","현재 레벨","Nivel actual","Niveau actuel","Aktueller Pegel","Текущий уровень"],
+["输出","Output","出力","출력","Salida","Sortie","Ausgang","Выход"],
+["输出 Q","Output Q","出力 Q","출력 Q","Salida Q","Sortie Q","Ausgang Q","Выход Q"],
+["输入","Input","入力","입력","Entrada","Entrée","Eingang","Вход"],
+["保持","Hold","保持","유지","Retener","Maintenir","Halten","Хранить"],
+["指令","Instr","命令","명령","Instr","Instr","Befehl","Команда"],
+["灯亮 = 逻辑 1","Lit = logic 1","点灯 = 論理 1","점등 = 논리 1","Encendido = lógica 1","Allumé = logique 1","An = Logik 1","Свет = логика 1"],
+["点击元件本体 / 输入框 ×2 切换 0 与 1","Click the body / input box ×2 to toggle 0 and 1","部品本体 / 入力欄 ×2 をクリックして 0 と 1 を切替","부품 본체 / 입력 상자를 ×2 클릭해 0과 1 전환","Clic en el cuerpo / cuadro de entrada ×2 para alternar 0 y 1","Cliquer sur le corps / le champ ×2 pour basculer 0 et 1","Bauteil / Eingabefeld ×2 anklicken, um 0 und 1 zu wechseln","Нажмите на корпус / поле ввода ×2, чтобы переключить 0 и 1"],
+["由「运行」或「单步」驱动，每个周期产生一次上升沿","Driven by Run or Step; one rising edge per cycle","「実行」または「1ステップ」で駆動され、周期ごとに立ち上がりエッジを1回生成","실행 또는 한 단계로 구동되며 주기마다 상승 에지 한 번 생성","Controlado por Ejecutar o Paso; un flanco de subida por ciclo","Piloté par Exécuter ou Pas ; un front montant par cycle","Von Start oder Schritt gesteuert; eine steigende Flanke pro Zyklus","Управляется кнопками Запуск или Шаг; один фронт за цикл"],
+["设置","Settings","設定","설정","Ajustes","Réglages","Einstellungen","Настройки"],
+["接线方式 · 主配色 · 画质","Wiring · Colors · Quality","配線 · 配色 · 画質","배선 · 색상 · 화질","Cableado · Colores · Calidad","Câblage · Couleurs · Qualité","Verdrahtung · Farben · Qualität","Проводка · Цвета · Качество"],
+["接线方式","Wiring style","配線方式","배선 방식","Estilo de cableado","Style de câblage","Verdrahtungsstil","Стиль проводки"],
+["曲线","Curved","曲線","곡선","Curva","Courbe","Kurvig","Кривая"],
+["45° 斜线","45° diagonal","45° 斜線","45° 대각선","Diagonal 45°","Diagonale 45°","45° diagonal","Диагональ 45°"],
+["90° 直角","90° orthogonal","90° 直角","90° 직각","Ortogonal 90°","Orthogonal 90°","90° rechtwinklig","Ортогональная 90°"],
+["主配色","Color theme","配色テーマ","색상 테마","Tema de color","Thème de couleur","Farbschema","Цветовая схема"],
+["深蓝","Blue","ディープブルー","딥 블루","Azul","Bleu profond","Tiefblau","Синий"],
+["极光绿","Aurora green","オーロラグリーン","오로라 그린","Verde aurora","Vert aurore","Polarlichtgrün","Аврора-зелёный"],
+["紫罗兰","Violet","バイオレット","바이올렛","Violeta","Violet","Violett","Фиолетовый"],
+["琥珀","Amber","アンバー","앰버","Ámbar","Ambre","Bernstein","Янтарный"],
+["分辨率倍率","Resolution scale","解像度倍率","해상도 배율","Escala de resolución","Échelle de résolution","Auflösungsfaktor","Масштаб разрешения"],
+["时钟频率上限","Clock frequency cap","クロック周波数上限","클럭 주파수 상한","Límite de frecuencia de reloj","Plafond de fréquence d horloge","Taktratenobergrenze","Предел частоты такта"],
+["性能","Performance","パフォーマンス","성능","Rendimiento","Performance","Leistung","Производительность"],
+["性能模式（合并连线绘制 + 无变化不重绘）","Performance mode (batched wires + skip redraw)","パフォーマンスモード（配線を一括描画 + 変化なしなら再描画しない）","성능 모드 (배선 일괄 그리기 + 변경 없으면 다시 그리지 않음)","Modo de rendimiento (cables en lote + sin redibujar si no cambia)","Mode performance (fils par lots + pas de redessin sans changement)","Leistungsmodus (Leitungen gebündelt + kein Neuzeichnen ohne Änderung)","Режим производительности (пакетные провода + без перерисовки)"],
+["画质","Quality","画質","화질","Calidad","Qualité","Qualität","Качество"],
+["抗锯齿","Anti-aliasing","アンチエイリアス","안티앨리어싱","Suavizado","Anticrénelage","Kantenglättung","Сглаживание"],
+["网格","Grid","グリッド","격자","Rejilla","Grille","Raster","Сетка"],
+["辉光","Glow","グロー","광택","Brillo","Lueur","Glühen","Свечение"],
+["流动虚线","Flow dashes","流れる破線","흐르는 점선","Guiones de flujo","Pointillés animés","Fließende Striche","Бегущий пунктир"],
+["语言","Language","言語","언어","Idioma","Langue","Sprache","Язык"],
+["性能模式不改画质：把连线按电平合并成批量 stroke，并在电路状态没变化时跳过重绘，适合 8086 v2 这种几千个元件的大电路。","Performance mode keeps image quality: batches wires by level into fewer strokes and skips redraws when circuit state does not change; best for large circuits such as 8086 v2.","パフォーマンスモードは画質を保ちます：配線をレベルごとにまとめて一括描画し、回路の状態が変わらなければ再描画を省略。8086 v2 のような数千部品の回路に最適です。","성능 모드는 화질을 유지합니다: 배선을 레벨별로 묶어 일괄 그리기하고 회로 상태가 변하지 않으면 다시 그리지 않으며, 8086 v2 같은 수천 부품 회로에 적합합니다.","El modo de rendimiento mantiene la calidad: agrupa los cables por nivel y omite el redibujado si el estado no cambia; ideal para circuitos grandes como 8086 v2.","Le mode performance conserve la qualité : regroupe les fils par niveau et évite le redessin si l état ne change pas ; idéal pour les grands circuits comme 8086 v2.","Der Leistungsmodus erhält die Bildqualität: Leitungen werden pegelweise gebündelt und ohne Zustandsänderung nicht neu gezeichnet; ideal für große Schaltungen wie 8086 v2.","Режим производительности сохраняет качество: провода группируются по уровню и перерисовка пропускается, если состояние схемы не изменилось; подходит для больших схем вроде 8086 v2."],
+["抗锯齿关闭时按 1× 光栅化并用最近邻放大（近似像素化）。时钟频率上限（20–5000 Hz）同时约束工具栏速度滑杆与 CLK 元件的频率。","With AA off the canvas is rasterized at 1× and scaled with nearest-neighbor (pixelated look). The clock cap (20–5000 Hz) limits both the toolbar speed slider and CLK component frequencies.","アンチエイリアス OFF 時は 1× でラスタライズし最近傍で拡大（ピクセル風）。クロック上限（20–5000 Hz）はツールバーの速度スライダーと CLK の周波数を制限します。","안티앨리어싱을 끄면 1×로 래스터화하고 최근접 방식으로 확대합니다(픽셀화). 클럭 상한(20–5000 Hz)은 도구막대 속도 슬라이더와 CLK 소자 주파수를 제한합니다.","Sin suavizado el lienzo se rasteriza a 1× y se amplía con vecino más cercano (aspecto pixelado). El límite de reloj (20–5000 Hz) restringe el deslizador de velocidad y la frecuencia de los CLK.","Sans anticrénelage, le canevas est rastérisé à 1× puis agrandi au plus proche voisin (aspect pixelisé). Le plafond d horloge (20–5000 Hz) limite le curseur de vitesse et les CLK.","Ohne Kantenglättung wird bei 1× gerastert und mit nächstem Nachbarn skaliert (pixelig). Die Taktratenobergrenze (20–5000 Hz) begrenzt Regler und CLK-Frequenzen.","Без сглаживания холст растеризуется в 1× и масштабируется ближайшим соседом (пиксельный вид). Предел частоты (20–5000 Hz) ограничивает ползунок скорости и частоту CLK."],
+["DeepSeek API Key","DeepSeek API Key","DeepSeek API Key","DeepSeek API Key","DeepSeek API Key","DeepSeek API Key","DeepSeek API Key","DeepSeek API Key"],
+["DeepSeek 模型","DeepSeek model","DeepSeek モデル","DeepSeek 모델","Modelo DeepSeek","Modèle DeepSeek","DeepSeek-Modell","Модель DeepSeek"],
+["DeepSeek 接口地址","DeepSeek API endpoint","DeepSeek API エンドポイント","DeepSeek API 엔드포인트","Endpoint de DeepSeek","Point de terminaison DeepSeek","DeepSeek-Endpunkt","Конечная точка DeepSeek"],
+["DeepSeek API 配置只用于「AI 生成电路」，保存在浏览器本地 localStorage（不会写入导出的电路文件）。","The DeepSeek API settings are only used for AI circuit generation and are stored locally in the browser (not written to exported circuit files).","DeepSeek API 設定は「AI 回路生成」専用で、ブラウザのローカルストレージに保存されます（書き出した回路ファイルには含まれません）。","DeepSeek API 설정은 'AI 회로 생성'에만 사용되며 브라우저 localStorage에 저장됩니다(내보낸 회로 파일에는 기록되지 않음).","La configuración de DeepSeek API solo se usa para generar circuitos con IA y se guarda en el navegador (no se escribe en los archivos exportados).","Les réglages de l API DeepSeek servent uniquement à la génération de circuits par IA et restent dans le navigateur (jamais écrits dans les fichiers exportés).","Die DeepSeek-API-Einstellungen werden nur für die KI-Schaltungsgenerierung verwendet und lokal im Browser gespeichert (nicht in exportierten Dateien).","Настройки DeepSeek API используются только для генерации схем ИИ и хранятся локально в браузере (не записываются в экспортируемые файлы)."],
+["DeepSeek · 描述你想要的电路，返回 JSON 后直接应用到画布（禁止使用 ROM，遵守无预烧 ROM 规则）","DeepSeek · Describe the circuit you want; the returned JSON is applied directly to the canvas (no ROM; no pre-programmed ROM rule).","DeepSeek · 欲しい回路を説明してください。返された JSON は直接キャンバスに適用されます（ROM 禁止）。","DeepSeek · 원하는 회로를 설명하세요. 반환된 JSON이 캔버스에 바로 적용됩니다 (ROM 금지).","DeepSeek · Describe el circuito que quieres; el JSON devuelto se aplica directamente al lienzo (prohibido usar ROM).","DeepSeek · Décrivez le circuit souhaité ; le JSON renvoyé est appliqué directement au canevas (ROM interdite).","DeepSeek · Beschreiben Sie die gewünschte Schaltung; das zurückgegebene JSON wird direkt auf die Zeichenfläche angewendet (kein ROM).","DeepSeek · Опишите нужную схему; полученный JSON сразу применяется к холсту (ROM запрещён)."],
+["例如：做一个 4 位二进制计数器，用 LED 显示，带时钟","e.g. Make a 4-bit binary counter with LED outputs and a clock","例：LED 表示付きの 4 ビットバイナリカウンタ（クロック付き）","예: LED 표시가 있는 4비트 이진 카운터, 클럭 포함","p. ej. Un contador binario de 4 bits con LED y reloj","ex. : compteur binaire 4 bits avec LED et horloge","z. B. Ein 4-Bit-Binärzähler mit LED-Anzeige und Takt","напр. 4-битный двоичный счётчик со светодиодами и тактом"],
+["发送","Send","送信","보내기","Enviar","Envoyer","Senden","Отправить"],
+["生成中…","Generating…","生成中…","생성 중…","Generando…","Génération…","Wird erzeugt…","Генерация…"],
+["API Key 在右上角设置齿轮里配置。","Configure the API key in the top-right settings gear.","API Key は右上の設定歯車で設定します。","API Key는 오른쪽 위 설정 톱니에서 설정합니다.","Configura la clave API en el engranaje de ajustes arriba a la derecha.","Configurer la clé API dans l engrenage des réglages en haut à droite.","API-Schlüssel im Zahnrad oben rechts einstellen.","Настройте API-ключ в шестерёнке в правом верхнем углу."],
+["你：","You: ","あなた：","나: ","Tú: ","Vous : ","Du: ","Вы: "],
+["错误：","Error: ","エラー: ","오류: ","Error: ","Erreur : ","Fehler: ","Ошибка: "],
+["AI：","AI: ","AI: ","AI: ","IA: ","IA : ","KI: ","ИИ: "],
+["还没有配置 DeepSeek API Key：请点右上角设置齿轮填好再试。","No DeepSeek API key configured. Open the settings gear at top right and add one.","DeepSeek API Key が未設定です。右上の設定歯車で入力してから再試行してください。","DeepSeek API Key가 없습니다. 오른쪽 위 설정 톱니에서 입력한 뒤 다시 시도하세요.","No hay clave API de DeepSeek configurada. Ábrela en el engranaje de ajustes y vuelve a intentarlo.","Aucune clé API DeepSeek configurée. Ouvrez les réglages en haut à droite puis réessayez.","Kein DeepSeek-API-Schlüssel konfiguriert. Im Zahnrad oben rechts eintragen und erneut versuchen.","Ключ DeepSeek API не настроен. Откройте шестерёнку настроек справа вверху и повторите."],
+["请先描述你想要的电路","Describe the circuit first","先に欲しい回路を説明してください","먼저 원하는 회로를 설명하세요","Describe primero el circuito","Décrivez d abord le circuit","Beschreiben Sie zuerst die Schaltung","Сначала опишите схему"],
+["请先配置 DeepSeek API Key","Configure the DeepSeek API key first","先に DeepSeek API Key を設定してください","먼저 DeepSeek API Key를 설정하세요","Configura primero la clave API de DeepSeek","Configurez d abord la clé API DeepSeek","Zuerst den DeepSeek-API-Schlüssel einstellen","Сначала настройте ключ DeepSeek API"],
+["正在调用 DeepSeek，请稍候…","Calling DeepSeek…","DeepSeek を呼び出しています…","DeepSeek 호출 중…","Llamando a DeepSeek…","Appel de DeepSeek…","DeepSeek wird aufgerufen…","Вызов DeepSeek…"],
+["已应用到画布。可以继续描述修改要求。","Applied to the canvas. Describe further changes.","キャンバスに適用しました。続けて変更を指示できます。","캔버스에 적용했습니다. 계속 수정 요구를 설명할 수 있습니다.","Aplicado al lienzo. Describe más cambios.","Appliqué au canevas. Décrivez d autres modifications.","Auf die Zeichenfläche angewendet. Weitere Änderungen beschreiben.","Применено к холсту. Опишите дальнейшие изменения."],
+["AI 电路已应用到画布","AI circuit applied to the canvas","AI 回路をキャンバスに適用しました","AI 회로를 캔버스에 적용했습니다","Circuito IA aplicado al lienzo","Circuit IA appliqué au canevas","KI-Schaltung auf die Zeichenfläche angewendet","Схема ИИ применена к холсту"],
+["编辑程序存储器","Edit program memory","プログラムメモリを編集","프로그램 메모리 편집","Editar memoria de programa","Modifier la mémoire programme","Programmspeicher bearbeiten","Редактировать память программы"],
+["16 字节 × 8 位 · 十六进制，输入即时生效","16 bytes × 8 bits · hex, applied as you type","16 バイト × 8 ビット · 16進、入力は即時反映","16바이트 × 8비트 · 16진수, 입력 즉시 반영","16 bytes × 8 bits · hex, se aplica al escribir","16 octets × 8 bits · hex, appliqué à la saisie","16 Bytes × 8 Bit · Hex, Eingabe wirkt sofort","16 байт × 8 бит · hex, ввод применяется сразу"],
+["应用","Apply","適用","적용","Aplicar","Appliquer","Anwenden","Применить"],
+["取消","Cancel","キャンセル","취소","Cancelar","Annuler","Abbrechen","Отмена"],
+["复制","Copy","コピー","복사","Copiar","Copier","Kopieren","Копировать"],
+["添加元件","Add part","部品を追加","부품 추가","Añadir pieza","Ajouter un composant","Bauteil hinzufügen","Добавить элемент"],
+["添加元件…","Add part…","部品を追加…","부품 추가…","Añadir pieza…","Ajouter un composant…","Bauteil hinzufügen…","Добавить элемент…"],
+["编辑程序…","Edit program…","プログラムを編集…","프로그램 편집…","Editar programa…","Modifier le programme…","Programm bearbeiten…","Редактировать программу…"],
+["清屏（光标归零）","Clear screen (cursor to origin)","画面を消去（カーソルを原点へ）","화면 지우기(커서 원점)","Limpiar pantalla (cursor al origen)","Effacer l écran (curseur à l origine)","Bildschirm leeren (Cursor zum Ursprung)","Очистить экран (курсор в начало)"],
+["自定义","Custom","カスタム","사용자 지정","Personalizado","Personnalisé","Benutzerdefiniert","Своя"],
+["列","Cols","列","열","Cols","Cols","Spalten","Столбцы"],
+["行","Rows","行","행","Filas","Lignes","Zeilen","Строки"],
+["位数","Digits","桁数","자릿수","Dígitos","Chiffres","Ziffern","Разряды"],
+["已撤销","Undone","元に戻しました","실행 취소됨","Deshecho","Annulé","Rückgängig gemacht","Отменено"],
+["已重做","Redone","やり直しました","다시 실행됨","Rehecho","Rétabli","Wiederhergestellt","Повторено"],
+["先选中一个元件再复制","Select a part before copying","コピーする前に部品を選択してください","복사하기 전에 부품을 선택하세요","Selecciona una pieza antes de copiar","Sélectionnez un composant avant de copier","Zuerst ein Bauteil auswählen","Сначала выберите элемент"],
+["已复制","Copied","コピーしました","복사됨","Copiado","Copié","Kopiert","Скопировано"],
+["已粘贴","Pasted","貼り付けました","붙여넣음","Pegado","Collé","Eingefügt","Вставлено"],
+["已生成新种子","New seed generated","新しいシードを生成しました","새 시드 생성됨","Nueva semilla generada","Nouvelle graine générée","Neuer Startwert erzeugt","Новый начальный набор создан"],
+["已复位","Reset","リセットしました","초기화됨","Reiniciado","Réinitialisé","Zurückgesetzt","Сброшено"],
+["已保存 circuit.dlym","Saved circuit.dlym","circuit.dlym を保存しました","circuit.dlym 저장됨","circuit.dlym guardado","circuit.dlym enregistré","circuit.dlym gespeichert","circuit.dlym сохранён"],
+["文件格式不正确","Invalid file format","ファイル形式が正しくありません","파일 형식이 올바르지 않습니다","Formato de archivo no válido","Format de fichier non valide","Ungültiges Dateiformat","Неверный формат файла"],
+["画布是空的","Canvas is empty","キャンバスが空です","캔버스가 비어 있습니다","El lienzo está vacío","Le canevas est vide","Die Zeichenfläche ist leer","Холст пуст"],
+["程序已更新","Program updated","プログラムを更新しました","프로그램이 갱신되었습니다","Programa actualizado","Programme mis à jour","Programm aktualisiert","Программа обновлена"],
+["画布已清空","Canvas cleared","キャンバスを消去しました","캔버스를 비웠습니다","Lienzo limpiado","Canevas effacé","Zeichenfläche geleert","Холст очищен"],
+["时钟频率","Clock frequency","クロック周波数","클럭 주파수","Frecuencia de reloj","Fréquence d horloge","Taktfrequenz","Частота такта"],
+["图灵实验室 · 使用说明","Turing Lab · Help","チューリング・ラボ · 使い方","튜링 연구소 · 사용법","Laboratorio Turing · Ayuda","Laboratoire Turing · Aide","Turing-Labor · Hilfe","Лаборатория Тьюринга · Справка"],
+["操作","Controls","操作","조작","Controles","Commandes","Bedienung","Управление"],
+["仿真语义","Simulation semantics","シミュレーション仕様","시뮬레이션 규칙","Semántica de simulación","Sémantique de simulation","Simulationssemantik","Семантика симуляции"],
+["为什么它是图灵完备的","Why it is Turing-complete","なぜチューリング完全なのか","왜 튜링 완전한가","Por qué es Turing-completo","Pourquoi il est Turing-complet","Warum es Turing-vollständig ist","Почему это машина Тьюринга"],
+["信号颜色","Signal colors","信号の色","신호 색상","Colores de señal","Couleurs des signaux","Signalfarben","Цвета сигналов"],
+["单文件 · 离线可用 · 无第三方依赖","Single file · offline · no third-party dependencies","単一ファイル · オフライン · 外部依存なし","단일 파일 · 오프라인 · 외부 의존성 없음","Archivo único · sin conexión · sin dependencias","Fichier unique · hors ligne · sans dépendances","Einzeldatei · offline · ohne Abhängigkeiten","Один файл · офлайн · без зависимостей"]
+];
+const I18N = { en:{}, ja:{}, ko:{}, es:{}, fr:{}, de:{}, ru:{} };
+const LANG_COLS = ['en','ja','ko','es','fr','de','ru'];
+for(const row of I18N_ROWS){
+  const zh = row[0];
+  for(let i=0;i<LANG_COLS.length;i++){
+    if(row[i+1] != null) I18N[LANG_COLS[i]][zh] = row[i+1];
+  }
+}
+function __t(s){
+  if(!s) return s;
+  if(SET.lang === 'zh') return s;
+  const d = I18N[SET.lang] || {};
+  if(d[s] != null) return d[s];
+  if(I18N.en[s] != null) return I18N.en[s];
+  return s;
+}
+/* 把 DOM 文本节点 / title / placeholder / aria-label 按当前语言替换（可来回切换） */
+function translateDom(root){
+  if(!root) return;
+  const dict = (k) => __t(k);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(n){
+      const p = n.parentNode;
+      if(!p) return NodeFilter.FILTER_REJECT;
+      if(/^(SCRIPT|STYLE|TEXTAREA|OPTION)$/.test(p.nodeName)) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  for(const node of nodes){
+    let key = node.__i18nKey;
+    if(key === undefined){
+      const k = node.nodeValue.trim();
+      if(k && I18N.en[k] != null){ node.__i18nKey = k; key = k; }
+    }
+    if(key !== undefined){
+      const v = node.nodeValue;
+      const pre = v.match(/^\s*/)[0], post = v.match(/\s*$/)[0];
+      const out = pre + dict(key) + post;
+      if(out !== v) node.nodeValue = out;
+    }
+  }
+  const els = root.querySelectorAll ? root.querySelectorAll('[title],[placeholder],[aria-label]') : [];
+  for(const el of els){
+    for(const attr of ['title','placeholder','aria-label']){
+      const cur = el.getAttribute(attr);
+      if(!cur) continue;
+      if(!el.__i18nAttr) el.__i18nAttr = {};
+      let key = el.__i18nAttr[attr];
+      if(key === undefined){ if(I18N.en[cur] != null){ key = cur; el.__i18nAttr[attr] = cur; } }
+      if(key !== undefined){
+        const nv = dict(key);
+        if(nv && nv !== cur) el.setAttribute(attr, nv);
+      }
+    }
+  }
+}
+function applyLanguage(){
+  if(!LANG_NAMES[SET.lang]) SET.lang = 'zh';
+  document.documentElement.lang = SET.lang === 'zh' ? 'zh-CN' : SET.lang;
+  translateDom(document.body);
+  const sel = document.getElementById('presetSel');
+  if(sel){
+    const cur = sel.value;
+    sel.innerHTML = PRESETS.map(p => '<option value="' + p.id + '">' + __t(p.name) + '</option>').join('');
+    sel.value = cur;
+  }
+  syncStatus();
+}
+
 const THEMES = {
   blue:   { name:'深蓝', cy:'#38e1ff', cyRgb:'56,225,255', wireRgb:'58,196,232', pulseRgb:'196,251,255',
             bg:'#05080f', bgA:'rgba(14,30,52,0.95)', bgB:'rgba(8,15,26,0.9)',
@@ -3093,7 +3344,14 @@ function applySettings(){
   const sv = document.getElementById('speedVal');
   if(sv) sv.textContent = ui.hz + ' Hz';
 }
-function saveSettings(){ try{ localStorage.setItem('turinglab.settings', JSON.stringify(SET)); }catch(e){} }
+function saveSettings(){
+  try{
+    const o = Object.assign({}, SET); delete o.dsKey;
+    localStorage.setItem('turinglab.settings', JSON.stringify(o));
+    if(SET.dsKey) sessionStorage.setItem('turinglab.dsKey', SET.dsKey);
+    else sessionStorage.removeItem('turinglab.dsKey');
+  }catch(e){}
+}
 
 /* ---------------- 画布尺寸 ---------------- */
 function resize(){
@@ -3255,10 +3513,10 @@ function drawKey(n){
   ctx.font = '600 10px ui-monospace,Consolas,monospace';
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillStyle = TH.label;
-  ctx.fillText('按键', n.x + 58, n.y + d.h/2 - 8);
+  ctx.fillText(__t('按键'), n.x + 58, n.y + d.h/2 - 8);
   ctx.font = '700 13px ui-monospace,Consolas,monospace';
   ctx.fillStyle = on ? '#bff6ff' : '#5b7691';
-  ctx.fillText(on ? '1 按下' : '0 松开', n.x + 58, n.y + d.h/2 + 10);
+  ctx.fillText(on ? __t('1 按下') : __t('0 松开'), n.x + 58, n.y + d.h/2 + 10);
 }
 
 function drawClk(n){
@@ -3430,7 +3688,7 @@ function drawScr(n){
   ctx.font = '600 10px ui-monospace,Consolas,monospace';
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#8fb3d0';
-  ctx.fillText('屏幕 ' + cols + '×' + rows, n.x + 10, n.y + 16);
+  ctx.fillText(__t('屏幕') + ' ' + cols + '×' + rows, n.x + 10, n.y + 16);
 
   const ax = n.x + 34, ay = n.y + 28, aw = w - 46, ah = h - 40;
   ctx.fillStyle = '#05090f'; ctx.fillRect(ax, ay, aw, ah);
@@ -3551,7 +3809,7 @@ function drawNode(n){
     ctx.font = '600 11px "Segoe UI",system-ui,sans-serif';
     ctx.textAlign='center'; ctx.textBaseline='bottom';
     ctx.fillStyle = 'rgba(150,175,200,0.92)';
-    ctx.fillText(label, n.x+d.w/2, n.y-8);
+    ctx.fillText(__t(label), n.x+d.w/2, n.y-8);
   }
 }
 
@@ -3871,7 +4129,7 @@ function drawScope(){
     sctx.font='11px "Segoe UI",system-ui,sans-serif';
     sctx.textAlign='center'; sctx.textBaseline='middle';
     sctx.fillStyle='rgba(90,116,144,0.9)';
-    sctx.fillText('选中元件后采样其输出波形', w/2, h/2);
+    sctx.fillText(__t('选中元件后采样其输出波形'), w/2, h/2);
   }
   drawTrace();
 }
@@ -4177,6 +4435,7 @@ function buildPalette(){
     }
   }
   host.innerHTML = html;
+  translateDom(host);
 
   let palDrag = null, ghost = null;
   host.addEventListener('pointerdown', e=>{
@@ -4216,11 +4475,11 @@ function setArmed(type){
   ui.armed = type;
   const el = document.getElementById('stHint');
   if(type){
-    el.innerHTML = `点击画布放置 <b style="color:#38e1ff">${DEFS[type].name}</b> · Esc 取消`;
+    el.innerHTML = __t('点击画布放置') + ` <b style="color:#38e1ff">${__t(DEFS[type].name)}</b> · Esc ` + __t('取消');
     document.querySelectorAll('.pal-item').forEach(x=>x.style.borderColor = x.dataset.type===type ? '#38e1ff' : 'transparent');
     cv.style.cursor = 'copy';
   } else {
-    el.textContent = '就绪';
+    el.textContent = __t('就绪');
     document.querySelectorAll('.pal-item').forEach(x=>x.style.borderColor='transparent');
     cv.style.cursor = 'default';
   }
@@ -4267,6 +4526,7 @@ function setNote(p){
   const optBox = document.getElementById('optBox');
   const note = typeof p.note==='function' ? p.note(ui.opts) : p.note;
   body.innerHTML = note || '';
+  translateDom(body);
   if(p.opt){
     optBox.innerHTML = `<div class="opt-row"><span>${p.opt.label}</span>
       <input type="number" id="optVal" min="${p.opt.min}" max="${p.opt.max}" value="${ui.opts[p.opt.key]}">
@@ -4292,14 +4552,14 @@ function setNote(p){
 function start(){
   ui.running = true;
   const b = document.getElementById('btnRun');
-  b.innerHTML = `<svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/></svg><span id="runLabel">暂停</span>`;
+  b.innerHTML = `<svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/></svg><span id="runLabel">${__t('暂停')}</span>`;
   b.classList.add('on');
   syncStatus();
 }
 function stop(){
   ui.running = false;
   const b = document.getElementById('btnRun');
-  b.innerHTML = `<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z" fill="currentColor" stroke="none"/></svg><span id="runLabel">运行</span>`;
+  b.innerHTML = `<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z" fill="currentColor" stroke="none"/></svg><span id="runLabel">${__t('运行')}</span>`;
   b.classList.remove('on');
   syncStatus();
 }
@@ -4405,15 +4665,15 @@ function syncStatus(){
   document.getElementById('stWires').textContent = CIRC.wires.length;
   document.getElementById('stTick').textContent = SIM.ticks;
   document.getElementById('stZoom').textContent = Math.round(cam.k*100)+'%';
-  document.getElementById('stMode').textContent = ui.running ? '运行中' : '暂停';
+  document.getElementById('stMode').textContent = ui.running ? __t('运行中') : __t('暂停');
   const pill = document.getElementById('stPill');
-  pill.textContent = SIM.osc ? '振荡' : '稳定';
+  pill.textContent = SIM.osc ? __t('振荡') : __t('稳定');
   pill.className = 'pill' + (SIM.osc ? ' osc' : '');
   const tg = document.getElementById('tagline');
   const tt = document.getElementById('tagtext');
   tg.className = 'tagline' + (SIM.osc?' osc':'') + (ui.running?' run':'');
   const hzNow = Math.min(SET.hzCap, ui.hz);
-  tt.textContent = SIM.osc ? '电路正在振荡' : (ui.running ? ('运行中 · ' + hzNow + ' Hz' + (hzNow > VFPS_HI ? ' · 虚拟 ' + VFPS + 'fps × ' + Math.max(1, Math.round(hzNow/VFPS)) + ' 拍/帧' : '')) : '就绪');
+  tt.textContent = SIM.osc ? __t('电路正在振荡') : (ui.running ? (__t('运行中') + ' · ' + hzNow + ' Hz' + (hzNow > VFPS_HI ? ' · ' + __t('虚拟') + ' ' + VFPS + 'fps × ' + Math.max(1, Math.round(hzNow/VFPS)) + ' ' + __t('拍/帧') : '')) : __t('就绪'));
 }
 
 /* ---------------- 检查器 ---------------- */
@@ -4438,6 +4698,7 @@ function renderInspector(){
   if(!s){
     body.className='empty';
     body.innerHTML = '未选中元件<br>点击画布上的元件查看真值表';
+    translateDom(body);
     ui.setWatch(0);
     return;
   }
@@ -4449,6 +4710,7 @@ function renderInspector(){
       <div class="io-row"><span>源</span><code>${descNode(w.from)}</code></div>
       <div class="io-row"><span>目标</span><code>${descNode(w.to)} · 输入 ${w.toPort+1}</code></div>
       <div class="io-row"><span>当前电平</span><span class="v ${CIRC.byId.get(w.from).out?'one':''}" data-live="-1">${CIRC.byId.get(w.from).out}</span></div>`;
+    translateDom(body);
     ui.setWatch(w.from);
     return;
   }
@@ -4505,6 +4767,7 @@ function renderInspector(){
     }
   }
   body.innerHTML = html;
+  translateDom(body);
 }
 
 /* ---------------- 视图 ---------------- */
@@ -4544,7 +4807,7 @@ function zoomBy(f){
 let toastTimer = 0;
 function toast(msg, err){
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  el.textContent = __t(msg);
   el.className = 'toast show' + (err?' err':'');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>{ el.className='toast'+(err?' err':''); }, 2000);
@@ -4637,6 +4900,7 @@ function closeCtx(){
 }
 function showCtx(html, cx, cy){
   ctxEl.innerHTML = html;
+  translateDom(ctxEl);
   ctxEl.classList.add('show');
   ui.ctxOpen = true;
   const r = ctxEl.getBoundingClientRect();
@@ -4841,7 +5105,9 @@ function renderSet(){
   const sw = Object.keys(THEMES).map(k =>
     '<button data-theme="'+k+'" title="'+THEMES[k].name+'" style="background:'+THEMES[k].cy+'" class="swatch '+(SET.theme===k?'on':'')+'"></button>').join('');
   const chk = (k,label) => '<label class="ck"><input type="checkbox" data-chk="'+k+'" '+(SET[k]?'checked':'')+'> '+label+'</label>';
+  const langOpts = Object.keys(LANG_NAMES).map(k => '<option value="'+k+'"'+(SET.lang===k?' selected':'')+'>'+LANG_NAMES[k]+'</option>').join('');
   setBodyEl.innerHTML =
+    '<div class="setRow"><span class="k">语言</span><div class="setOpts"><select id="setLang" class="langsel">'+langOpts+'</select><em id="setLangNow">'+LANG_NAMES[SET.lang]+'</em></div></div>' +
     '<div class="setRow"><span class="k">接线方式</span><div class="setOpts">'+optBtns('wire', WIRE_OPTS)+'</div></div>' +
     '<div class="setRow"><span class="k">主配色</span><div class="setOpts">'+sw+'</div></div>' +
     '<div class="setRow"><span class="k">分辨率倍率</span><div class="setOpts">'+optBtns('dpr', [[0.5,'0.5×'],[1,'1×'],[1.5,'1.5×'],[2,'2×']])+'</div></div>' +
@@ -4855,7 +5121,7 @@ function renderSet(){
     '<div class="setRow"><span class="k">DeepSeek 接口地址</span><div class="setOpts dsrow"><input id="setDsBase" value="' + escSet(SET.dsBase) + '"></div></div>' +
     '<p class="sub" style="margin-top:10px">性能模式不改画质：把连线按电平合并成批量 stroke，并在电路状态没变化时跳过重绘，适合 8086 v2 这种几千个元件的大电路。</p>' +
     '<p class="sub">抗锯齿关闭时按 1× 光栅化并用最近邻放大（近似像素化）。时钟频率上限（20–5000 Hz）同时约束工具栏速度滑杆与 CLK 元件的频率。</p>' +
-    '<p class="sub">DeepSeek API 配置只用于「AI 生成电路」，保存在浏览器本地 localStorage（不会写入导出的电路文件）。</p>';
+    '<p class="sub">DeepSeek API 配置只用于「AI 生成电路」。API Key 只存 sessionStorage（关闭标签页即清除），模型/接口地址存 localStorage；均不会写入导出的电路文件。</p>';
   setBodyEl.querySelectorAll('[data-set]').forEach(b => b.addEventListener('click', ()=>{
     const k = b.dataset.set, v = b.dataset.val;
     SET[k] = isNaN(+v) ? v : +v;
@@ -4885,6 +5151,12 @@ function renderSet(){
   dsBind('#setDsKey', 'dsKey');
   dsBind('#setDsModel', 'dsModel');
   dsBind('#setDsBase', 'dsBase');
+  const langSel = setBodyEl.querySelector('#setLang');
+  if(langSel) langSel.addEventListener('change', ()=>{
+    SET.lang = LANG_NAMES[langSel.value] ? langSel.value : 'zh';
+    saveSettings(); applyLanguage(); renderSet();
+  });
+  translateDom(setBodyEl);
 }
 document.getElementById('btnSet').addEventListener('click', ()=>{
   renderSet();
@@ -5130,6 +5402,7 @@ const startId = (p0 && PRESETS.some(p=>p.id===p0)) ? p0 : 'basic';
 const sp0 = qs.get('speed');
 if(sp0){ ui.hz = Math.max(1, Math.min(SET.hzCap, +sp0||8)); ui.speedLocked = true; speed.value = ui.hz; document.getElementById('speedVal').textContent = ui.hz+' Hz'; }
 loadPreset(startId, {}, true);
+applyLanguage();
 if(qs.get('run')==='1') start();
 
 requestAnimationFrame(t=>{ lastT=t; loop(t); });

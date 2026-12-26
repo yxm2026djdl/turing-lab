@@ -366,7 +366,7 @@ I²C 是 Philips 1982 年为 MAB8400 电视微控制器发明的两线总线；*
 3. 点画布右上角「AI 生成电路」，输入例如「做一个 4 位二进制计数器，LED 显示，带时钟」；
 4. 等返回后电路直接出现在画布上，可继续对话修改。
 
-> API Key 只保存在浏览器 localStorage 的 `turinglab.settings` 里，不会写入 `.dlym` 或导出文件；浏览器直连 DeepSeek 需要该接口允许 CORS，若被拦截请改用设置里的接口地址指向你自己的代理。
+> API Key 只保存在浏览器 sessionStorage 的 `turinglab.dsKey` 里（关闭标签页即清除），不会写入 `.dlym` 或导出文件；浏览器直连 DeepSeek 需要该接口允许 CORS，若被拦截请改用设置里的接口地址指向你自己的代理。
 
 ## 设置：接线方式 / 主配色 / 画质## 设置：接线方式 / 主配色 / 画质
 
@@ -380,7 +380,8 @@ I²C 是 Philips 1982 年为 MAB8400 电视微控制器发明的两线总线；*
 | 抗锯齿 | 开 / 关 | 关掉时按 1× 光栅化 + 最近邻放大（近似像素化） |
 | 时钟 >180 Hz | 自动切换**虚拟帧率**（虚拟 60fps，每帧 `hz/60` 拍），见下文 |
 | 其他 | 网格 / 辉光 / 流动虚线 | 关闭可明显减轻大电路（8086 v2 有 5,300 多个元件）的绘制负担 |
-| **DeepSeek API Key** | 密码输入框 | 只用于「AI 生成电路」，存在浏览器 localStorage；不会写入导出的电路文件 |
+| **语言** | 下拉框：简体中文 / English / 日本語 / 한국어 / Español / Français / Deutsch / Русский | 下拉框后面显示当前选择；选完立即翻译主界面、元件库、检查器、设置、状态栏与提示（预设说明/帮助正文目前保留中文） |
+| **DeepSeek API Key** | 密码输入框 | 只用于「AI 生成电路」，存在浏览器 **sessionStorage**（关闭标签页即清除）；不会写入导出的电路文件 |
 | **DeepSeek 模型** | 文本输入（默认 deepseek-chat） | 调用 `/chat/completions` 时用的 model |
 | **DeepSeek 接口地址** | 文本输入（默认 https://api.deepseek.com） | 可改成兼容 DeepSeek 协议的反向代理 |
 | **时钟频率上限** | 拨杆 20–5000 Hz（默认 40） | 约束工具栏速度滑杆的最大值、CLK 元件的频率选项与自定义输入（右键菜单），以及运行循环里实际使用的频率；调低时把当前频率夹到上限 |
@@ -729,4 +730,4 @@ README.md             本文件
 - 邮箱：yxm2026djdl@qq.com
 - 许可：MIT License（见 [LICENSE](LICENSE)）
 
-> 本项目的 AI 生成电路功能会在浏览器里直接调用你配置的 DeepSeek API；API Key 只保存在浏览器 localStorage，不会提交到本仓库，也不会写入导出的 `.dlym` 文件。
+> 本项目的 AI 生成电路功能会在浏览器里直接调用你配置的 DeepSeek API；API Key 只保存在浏览器 sessionStorage（关闭标签页即清除），不会提交到本仓库，也不会写入导出的 `.dlym` 文件。
