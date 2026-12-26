@@ -762,3 +762,21 @@ README.md             本文件
 > **AI 生成电路** 的 system prompt 会自动把元件库里的全部可用类型（包括上面新增的缓冲器、MUX2、DEMUX、DEC24、FADD、CMP4、TFF、JKFF、LATCH、REG4、CNT4、VCC、GND）连同各自引脚编号和行为说明一起发给模型；**ROM 被明确禁止**（项目规则：不许预烧 ROM）。
 >
 > 本项目的 AI 生成电路功能会在浏览器里直接调用你配置的 DeepSeek API；API Key 只保存在浏览器 sessionStorage（关闭标签页即清除），不会提交到本仓库，也不会写入导出的 `.dlym` 文件。
+
+---
+
+## 部署成网站
+
+单文件应用可以当静态网站直接托管，不需要服务器：
+
+### 方式 A：Netlify Drop（不用 GitHub、不用命令行）
+1. 打开 <https://app.netlify.com/drop>
+2. 把本目录下的 `dist` 文件夹（里面只有 `index.html`，是完整应用）拖进去；或者拖工作区里的 `turing-lab-site.zip`
+3. 等它部署完，会得到一个 `https://xxx.netlify.app` 的网址；可能需要免费登录才能保留这个站点
+
+### 方式 B：GitHub Pages
+1. 在 GitHub 网页仓库里点 **Add file → Upload files**，把 `index.html`、`turing-lab.html`、`README.md`、`LICENSE` 等文件拖上去并提交
+2. 仓库 **Settings → Pages → Build and deployment**，Source 选 **Deploy from a branch**，Branch 选 **main / (root)**，Save
+3. 等一分钟，网址是 `https://<用户名>.github.io/turing-lab/`，根目录的 `index.html` 会自动跳到 `turing-lab.html`
+
+> 这是纯前端静态站：DeepSeek API Key 由访问者在自己的浏览器设置里填，只存在 sessionStorage，服务端不保存任何凭据。
