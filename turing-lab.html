@@ -4564,8 +4564,10 @@ function placeNode(type, wx, wy){
 }
 
 function deleteNode(n){
-  CIRC.wires = CIRC.wires.filter(w => w.from!==n.id && w.to!==n.id);
-  CIRC.nodes = CIRC.nodes.filter(x => x.id!==n.id);
+  const gone = new Set([n.id]);
+  for(const x of CIRC.nodes) if(x.chipOwner === n.id) gone.add(x.id);
+  CIRC.wires = CIRC.wires.filter(w => !gone.has(w.from) && !gone.has(w.to));
+  CIRC.nodes = CIRC.nodes.filter(x => !gone.has(x.id));
   ui.sel = null;
   reindex(); resettle(); renderInspector();
   pushUndo();
@@ -4595,7 +4597,7 @@ function copySel(){
   if(!s || s.kind!=='node'){ toast('先选中一个元件再复制', true); return; }
   const n = CIRC.byId.get(s.id);
   if(!n) return;
-  ui.clip = { type:n.type, label:n.label, val:n.val, q0:n.q0, x:n.x, y:n.y };
+  ui.clip = { type:n.type, chipId:n.chipId||null, label:n.label, val:n.val, q0:n.q0, x:n.x, y:n.y };
   toast('已复制 ' + DEFS[n.type].name);
 }
 
@@ -4608,7 +4610,16 @@ function pasteSel(){
     label: c.label||'', val: c.val?1:0, q0: c.q0?1:0,
     out: 0, on:false, prevClk:0
   };
-  CIRC.nodes.push(n); reindex(); resettle();
+  if(c.type === 'CHIP'){
+    if(!chipById(c.chipId)){ toast('找不到芯片定义', true); return; }
+    n.chipId = c.chipId;
+    setChipShape(n, chipById(c.chipId));
+    CIRC.nodes.push(n);
+    instantiateChip(n);
+  } else {
+    CIRC.nodes.push(n);
+  }
+  reindex(); resettle();
   ui.sel = {kind:'node', id:n.id};
   ui.clip = Object.assign({}, c, { x:n.x, y:n.y });
   renderInspector();
@@ -4899,7 +4910,7 @@ function renderChipLib(){
   if(!CHIPS.length){
     html += '<div class="cl-empty">暂无芯片</div>';
   } else {
-    html += CHIPS.map(c => '<div class="cl-item" data-chip="' + escChip(c.id) + '" title="' + __t('点击后在画布放置；右键从库中删除') + '"><b>' + escChip(c.name) + '</b><i><span>入</span> ' + c.inputs.length + ' · <span>出</span> ' + c.outputs.length + '</i></div>').join('');
+    html += CHIPS.map(c => '<div class="cl-item" data-chip="' + escChip(c.id) + '" title="点击后在画布放置；右键从库中删除"><b>' + escChip(c.name) + '</b><i><span>入</span> ' + c.inputs.length + ' · <span>出</span> ' + c.outputs.length + '</i></div>').join('');
   }
   host.innerHTML = html;
   translateDom(host);
