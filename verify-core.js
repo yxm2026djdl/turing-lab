@@ -1051,6 +1051,78 @@ applyModel(presetX86v2());
   }
 }
 
+/* 30. 芯片封装：组合芯片 / 时序芯片 / encapsulateNodes / 序列化 */
+{
+  const L = (l) => CIRC.nodes.find(n => n.label === l);
+  const SI = (l, v) => setInput(L(l), v);
+  const OT = (l) => { const n = L(l); return n.type === 'LED' ? (n.on ? 1 : 0) : (n.out ? 1 : 0); };
+
+  /* 组合芯片：IN → BUF → LED */
+  addChipDef({
+    id:'test-buf-chip', name:'T-BUF', inputs:[{nodeId:1,label:'A'}], outputs:[{nodeId:3,label:'L'}],
+    net:{ nodes:[
+      {id:1,type:'IN',x:0,y:0,label:'A',val:0,q0:0},
+      {id:2,type:'BUF',x:100,y:0,label:'BUF',val:0,q0:0},
+      {id:3,type:'LED',x:200,y:0,label:'L',val:0,q0:0}
+    ], wires:[{id:1,from:1,fromPort:0,to:2,toPort:0},{id:2,from:2,fromPort:0,to:3,toPort:0}] }
+  });
+  {
+    const b = new B();
+    const e = b.n('IN',0,0,'E',1), chip = b.n('CHIP',200,0,'CHIP1'), l = b.n('LED',400,0,'O');
+    chip.chipId = 'test-buf-chip';
+    b.w(e, chip, 0); b.w(chip, l, 0);
+    applyModel(b.done());
+    assert(OT('O') === 1, '组合芯片：输入 1 → 输出 1');
+    SI('E', 0); assert(OT('O') === 0, '组合芯片：输入 0 → 输出 0');
+    const m = exportModel(true);
+    assert(m.chips && m.chips.some(c => c.id === 'test-buf-chip'), '芯片定义随导出文件一起保存');
+    assert(m.nodes.length === 3 && m.wires.length === 2, '导出时隐藏内部节点/导线（只留 3 个可见）');
+    assert(CIRC.nodes.some(n => n.hidden), '芯片内部的隐藏节点存在');
+  }
+
+  /* 时序芯片：IN T + CLK → TFF → LED */
+  addChipDef({
+    id:'test-tff-chip', name:'T-TFF', inputs:[{nodeId:1,label:'T'},{nodeId:2,label:'CLK'}], outputs:[{nodeId:4,label:'L'}],
+    net:{ nodes:[
+      {id:1,type:'IN',x:0,y:0,label:'T',val:0,q0:0},
+      {id:2,type:'CLK',x:0,y:80,label:'CLK',val:0,q0:0},
+      {id:3,type:'TFF',x:100,y:0,label:'FF',val:0,q0:0},
+      {id:4,type:'LED',x:200,y:0,label:'L',val:0,q0:0}
+    ], wires:[
+      {id:1,from:1,fromPort:0,to:3,toPort:0},{id:2,from:2,fromPort:0,to:3,toPort:1},{id:3,from:3,fromPort:0,to:4,toPort:0}
+    ] }
+  });
+  {
+    const b = new B();
+    const tt = b.n('IN',0,0,'T2',1), ck = b.n('CLK',0,80,'CLK2'), chip = b.n('CHIP',200,0,'CHIP2'), l = b.n('LED',400,0,'O2');
+    chip.chipId = 'test-tff-chip';
+    b.w(tt, chip, 0); b.w(ck, chip, 1); b.w(chip, l, 0);
+    applyModel(b.done());
+    assert(OT('O2') === 0, '时序芯片：初始输出 0');
+    clockPulse(); assert(OT('O2') === 1, '时序芯片：第一拍 T=1 翻转 → 1');
+    clockPulse(); assert(OT('O2') === 0, '时序芯片：第二拍翻转 → 0');
+  }
+
+  /* 原地封装（encapsulateNodes）+ 导出再导入 */
+  {
+    const b = new B();
+    const a = b.n('IN',0,0,'A',1), bb = b.n('IN',0,80,'B',1), g = b.n('AND',150,0,'G'), l = b.n('LED',300,0,'L');
+    b.w(a, g, 0); b.w(bb, g, 1); b.w(g, l, 0);
+    applyModel(b.done());
+    const ids = CIRC.nodes.map(n => n.id);
+    const res = encapsulateNodes(ids, 'AND-CHIP');
+    assert(res.def.inputs.length === 2 && res.def.outputs.length === 1, '封装：输入来自 2 个 IN，输出引脚数由 1 个 LED 决定');
+    assert(CIRC.nodes.filter(n => n.hidden).length === 4, '封装：原 4 个元件变为隐藏');
+    assert(CIRC.nodes.filter(n => n.type === 'CHIP' && !n.hidden).length === 1, '封装：画布上出现 1 个芯片节点');
+    const exp = exportModel(true);
+    assert(exp.nodes.length === 1 && exp.nodes[0].type === 'CHIP', '封装后导出只剩芯片可见');
+    assert(exp.chips && exp.chips.some(c => c.id === res.def.id), '封装后的芯片定义可保存');
+    applyModel(JSON.parse(JSON.stringify(exp)));
+    assert(CIRC.nodes.filter(n => n.hidden).length === 4, '重新导入后芯片内部自动展开为隐藏节点');
+    assert(CIRC.nodes.filter(n => n.type === 'CHIP' && !n.hidden).length === 1, '重新导入后芯片节点仍在');
+  }
+}
+
 /* 18. 全部预设都能载入并稳定 */
 for(const p of PRESETS){
   applyModel(p.build({cells:10}));
