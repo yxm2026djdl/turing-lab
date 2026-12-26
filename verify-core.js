@@ -1249,6 +1249,47 @@ applyModel(presetX86v2());
     applyModel(JSON.parse(JSON.stringify(exp)));
     assert(CIRC.nodes.filter(n => n.hidden).length === 4, '重新导入后芯片内部自动展开为隐藏节点');
     assert(CIRC.nodes.filter(n => n.type === 'CHIP' && !n.hidden).length === 1, '重新导入后芯片节点仍在');
+
+    /* 展开：内部电路可见；外部连线改接到真实内部信号 */
+    let chipNow = CIRC.nodes.find(n => n.type === 'CHIP' && !n.hidden);
+    const eid = nextNodeId();
+    const extLed = { id: eid, type:'LED', x:520, y:120, label:'EXT', val:0, q0:0, out:0, on:false, prevClk:0 };
+    const miLed = { id: eid+1, type:'LED', x:520, y:220, label:'MI', val:0, q0:0, out:0, on:false, prevClk:0 };
+    CIRC.nodes.push(extLed, miLed);
+    const inA = CIRC.nodes.find(n => n.type==='IN' && !n.hidden && n.label==='A');
+    const inB = CIRC.nodes.find(n => n.type==='IN' && !n.hidden && n.label==='B');
+    CIRC.wires.push({ id: nextWireId(), from: chipNow.id, fromPort:0, to: extLed.id, toPort:0 });
+    CIRC.wires.push({ id: nextWireId(), from: inA.id, fromPort:0, to: miLed.id, toPort:0 });
+    reindex(); fullReschedule(); settle();
+    setInput(inA, 1); setInput(inB, 1);
+    assert(extLed.on === true && miLed.on === true, '展开前：外部线仍接在芯片/边界源上');
+    expandChip(chipNow);
+    assert(CIRC.nodes.filter(n => n.type === 'CHIP').length === 0, '展开：芯片节点消失');
+    assert(CIRC.nodes.filter(n => n.hidden).length === 0, '展开：内部电路全部变为可见');
+    const innerA = CIRC.nodes.find(n => n.type==='IN' && !n.hidden && n.label==='A' && n.x < 300);
+    const innerB = CIRC.nodes.find(n => n.type==='IN' && !n.hidden && n.label==='B' && n.x < 300);
+    assert(!!innerA && !!innerB, '展开：自动边界输入源收回成内部输入源');
+    assert(CIRC.nodes.filter(n => n.type==='LED' && !n.hidden && n.label==='L').length === 1, '展开：自动边界 LED 不重复保留');
+    assert(extLed.on === true && miLed.on === true, '展开后：外部输出线与输入扇出仍跟着内部信号');
+    setInput(innerA, 0);
+    assert(extLed.on === false && miLed.on === false, '展开后：翻内部输入，外部线同步变化');
+  }
+
+  /* 展开库里的芯片：外部源驱动内部逻辑，外部 LED 保留 */
+  {
+    const b = new B();
+    const e = b.n('IN',0,0,'E2',1), chip = b.n('CHIP',200,0,'CHIP-LIB'), l = b.n('LED',400,0,'O2');
+    chip.chipId = 'test-buf-chip';
+    b.w(e, chip, 0); b.w(chip, l, 0);
+    applyModel(b.done());
+    expandChip(chip);
+    const e2 = CIRC.nodes.find(n => n.type==='IN' && !n.hidden && n.label==='E2');
+    const o2 = CIRC.nodes.find(n => n.type==='LED' && !n.hidden && n.label==='O2');
+    const buf = CIRC.nodes.find(n => n.type==='BUF' && !n.hidden);
+    assert(!!e2 && !!o2 && !!buf, '展开库芯片：内部 BUF 露出，外部源/LED 保留');
+    assert(o2.on === true, '展开库芯片：外部 LED 仍被内部 BUF 驱动');
+    setInput(e2, 0);
+    assert(o2.on === false, '展开库芯片：外部输入变化传导到外部 LED');
   }
 }
 

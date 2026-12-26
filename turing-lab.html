@@ -627,7 +627,11 @@ function nodeModel(n){
   if(n.type==='SCR'){ o.cols = n.cols; o.rows = n.rows; o.cells = n.cells; o.cx = n.cx; o.cy = n.cy; }
   if(n.type==='SEG') o.digits = n.digits;
   if(n.type==='RAM'){ o.words = n.words; o.cells = n.mem; }
-  if(n.type==='CHIP'){ o.chipId = n.chipId; }
+  if(n.type==='CHIP'){
+    o.chipId = n.chipId;
+    if(Array.isArray(n.autoIn)) o.autoIn = n.autoIn.slice();
+    if(Array.isArray(n.autoOut)) o.autoOut = n.autoOut.slice();
+  }
   return o;
 }
 function setChipShape(n, def){
@@ -697,6 +701,8 @@ function encapsulateNodes(ids, name){
   for(const n of outsN) n.ledForChip = chip.id;
   chip.inMap = insN.map(n => n.id);
   chip.outMap = outsN.map(n => n.id);
+  chip.autoIn = [];
+  chip.autoOut = [];
   CIRC.nodes.push(chip);
   /* 原地封装后，自动在芯片外重建输入源和输出指示灯并接好线，芯片马上能继续运行 */
   for(let i=0;i<insN.length;i++){
@@ -705,18 +711,165 @@ function encapsulateNodes(ids, name){
       label: src.label, val: ot === 'IN' ? (src.val?1:0) : 0, q0:0, out:0, on:false, prevClk:0 };
     if(ot === 'CLK' && src.hz) en.hz = src.hz;
     CIRC.nodes.push(en);
+    chip.autoIn.push(en.id);
     CIRC.wires.push({ id: nextWireId(), from: en.id, fromPort: 0, to: chip.id, toPort: i });
   }
   for(let i=0;i<outsN.length;i++){
     const en = { id: nextNodeId(), type:'LED', x: chip.x + chip.w + 60, y: chip.y + i * 80,
       label: outsN[i].label, val:0, q0:0, out:0, on:false, prevClk:0 };
     CIRC.nodes.push(en);
+    chip.autoOut.push(en.id);
     CIRC.wires.push({ id: nextWireId(), from: chip.id, fromPort: i, to: en.id, toPort: 0 });
   }
   reindex();
   fullReschedule(); settle();
   return { chip, def };
 }
+/* 芯片展开：隐藏内部电路重新露出；外部连线直接接到内部真实信号上。
+   - 原地封装时自动生成的边界输入源：吸收进内部输入源（保留外部扇出）
+   - 原地封装时自动生成的输出 LED：移除；原来接在芯片输出上的线改接到内部输出源
+   - 外部电路自己接在芯片引脚上的线：随引脚一起改接到对应的内部信号
+   老版本生成的芯片没有 autoIn/autoOut 记录，用标签 + 拓扑猜测自动边界。 */
+function findChipAutoBoundaries(chip){
+  const out = { ins: new Set(), outs: new Set() };
+  for(const id of (chip.autoIn || [])){
+    const n = CIRC.byId.get(+id);
+    if(n && n.chipOwner !== chip.id) out.ins.add(n.id);
+  }
+  for(const id of (chip.autoOut || [])){
+    const n = CIRC.byId.get(+id);
+    if(n && n.chipOwner !== chip.id) out.outs.add(n.id);
+  }
+  if(!out.ins.size){
+    const k = insOf(chip);
+    for(let i=0;i<k;i++){
+      const w = CIRC.wires.find(ww => ww.to===chip.id && ww.toPort===i);
+      if(!w) continue;
+      const s = CIRC.byId.get(w.from);
+      if(!s || s.chipOwner === chip.id) continue;
+      if(!(s.type==='IN' || s.type==='CLK' || s.type==='KEY')) continue;
+      const label = ((chip.inLabels && chip.inLabels[i]) || '');
+      if((s.label || '') !== label) continue;
+      if(CIRC.wires.filter(ww => ww.from===s.id).length !== 1) continue;
+      out.ins.add(s.id);
+    }
+  }
+  if(!out.outs.size){
+    const k = outsOf(chip);
+    for(let i=0;i<k;i++){
+      const w = CIRC.wires.find(ww => ww.from===chip.id && ww.fromPort===i);
+      if(!w) continue;
+      const t = CIRC.byId.get(w.to);
+      if(!t || t.type !== 'LED' || t.chipOwner === chip.id) continue;
+      const label = ((chip.outLabels && chip.outLabels[i]) || '');
+      if((t.label || '') !== label) continue;
+      if(CIRC.wires.filter(ww => ww.to===t.id).length !== 1) continue;
+      out.outs.add(t.id);
+    }
+  }
+  return out;
+}
+function expandChip(chip){
+  if(!chip || chip.type !== 'CHIP') throw new Error('只能展开芯片');
+  const hidden = CIRC.nodes.filter(n => n.chipOwner === chip.id);
+  if(!hidden.length) throw new Error('芯片内部没有可展开的电路');
+  const def = chipById(chip.chipId);
+  const auto = findChipAutoBoundaries(chip);
+  const inIds = chip.inMap ? chip.inMap.slice() : [];
+  const outIds = chip.outMap ? chip.outMap.slice() : [];
+  if(!inIds.length){
+    const hs = hidden.filter(n => n.origType);
+    for(const n of hs) inIds.push(n.id);
+  }
+  if(!outIds.length){
+    const hs = hidden.filter(n => n.type === 'LED');
+    for(const n of hs) outIds.push(n.id);
+  }
+  const remove = new Set([chip.id]);
+  const inCount = Math.max(insOf(chip), inIds.length);
+
+  /* 输入：优先把自动生成的边界源“收回”到内部源；外部源则相当于替换内部源 */
+  for(let i=0;i<inCount;i++){
+    const I = CIRC.byId.get(inIds[i]);
+    if(!I) continue;
+    const pinWires = CIRC.wires.filter(w => w.to===chip.id && w.toPort===i);
+    if(!pinWires.length) continue;
+    const autoWire = pinWires.find(w => auto.ins.has(w.from));
+    if(autoWire){
+      const S = CIRC.byId.get(autoWire.from);
+      if(!S) continue;
+      for(const w of CIRC.wires){
+        if(w.from===S.id && !(w.to===chip.id && w.toPort===i)){
+          w.from = I.id; w.fromPort = 0;
+        }
+      }
+      I.type = I.origType || S.type;
+      delete I.origType;
+      I.val = S.val ? 1 : 0;
+      if(S.type === 'CLK' && S.hz) I.hz = S.hz;
+      remove.add(S.id);
+    } else {
+      const w = pinWires[pinWires.length - 1];
+      const S = CIRC.byId.get(w.from);
+      if(!S || S.id === I.id) continue;
+      const sp = w.fromPort || 0;
+      for(const ww of CIRC.wires){
+        if(ww.from===I.id){ ww.from = S.id; ww.fromPort = sp; }
+      }
+      remove.add(I.id);
+    }
+  }
+
+  /* 输出：自动生成的 LED 删除；其它外部连线改接到内部输出 LED 的真正驱动源 */
+  let gnd = null;
+  const outCount = Math.max(outsOf(chip), outIds.length);
+  for(let i=0;i<outCount;i++){
+    const O = CIRC.byId.get(outIds[i]);
+    if(!O) continue;
+    const inWire = CIRC.wires.find(w => w.to===O.id && w.toPort===0);
+    let drv = inWire ? CIRC.byId.get(inWire.from) : null;
+    if(drv && remove.has(drv.id)) drv = null;
+    const wiresOut = CIRC.wires.filter(w => w.from===chip.id && w.fromPort===i);
+    for(const w of wiresOut){
+      const T = CIRC.byId.get(w.to);
+      if(T && auto.outs.has(T.id)){
+        remove.add(T.id);
+      } else if(drv){
+        w.from = drv.id; w.fromPort = inWire.fromPort || 0;
+      } else {
+        if(!gnd){
+          gnd = { id: nextNodeId(), type:'GND', x: chip.x + chip.w + 40, y: chip.y + chip.h,
+            label:'0', val:0, q0:0, out:0, on:false, prevClk:0 };
+          CIRC.nodes.push(gnd);
+          remove.delete(gnd.id);
+        }
+        w.from = gnd.id; w.fromPort = 0;
+      }
+    }
+  }
+
+  CIRC.wires = CIRC.wires.filter(w => !remove.has(w.from) && !remove.has(w.to));
+  CIRC.nodes = CIRC.nodes.filter(n => !remove.has(n.id));
+
+  const kept = hidden.filter(n => !remove.has(n.id));
+  let minX = Infinity, minY = Infinity;
+  for(const n of kept){
+    n.hidden = false;
+    delete n.chipOwner;
+    delete n.ledForChip;
+    if(n.origType){ n.type = n.origType; delete n.origType; }
+    minX = Math.min(minX, n.x); minY = Math.min(minY, n.y);
+  }
+  if(kept.length && isFinite(minX)){
+    const dx = Math.round(chip.x - minX), dy = Math.round(chip.y - minY);
+    if(dx || dy) for(const n of kept){ n.x += dx; n.y += dy; }
+  }
+  reindex();
+  fullReschedule();
+  settle();
+  return def || { name:'芯片' };
+}
+
 function placeChip(chipId, wx, wy){
   const def = chipById(chipId);
   if(!def) return null;
@@ -1131,8 +1284,16 @@ function applyModel(model){
       val:n.val?1:0, q0:n.q0?1:0,
       out:0, on:false, prevClk:0
     };
-    if(n.type==='CHIP') node.chipId = String(n.chipId||'');
-    if(Array.isArray(n.prog)) node.prog = n.prog.slice(0, n.type==='I4004' ? 4096 : 16).map(v => (v|0)&255);
+    if(n.type==='CHIP'){
+      node.chipId = String(n.chipId||'');
+      if(Array.isArray(n.autoIn)) node.autoIn = n.autoIn.slice();
+      if(Array.isArray(n.autoOut)) node.autoOut = n.autoOut.slice();
+    }
+    if(Array.isArray(n.prog)){
+      const lim = n.type==='I4004' ? 4096 : 16;
+      node.prog = new Array(lim).fill(0);
+      for(let i=0;i<Math.min(lim,n.prog.length);i++) node.prog[i] = (n.prog[i]|0)&255;
+    }
     if(n.isa) node.isa = String(n.isa);
     if(n.type==='CLK' && +n.hz>0) node.hz = +n.hz;
     if(n.type==='SCR'){
@@ -1154,6 +1315,11 @@ function applyModel(model){
     to: map.get(w.to), toPort: +w.toPort||0
   })).filter(w => w.from!=null && w.to!=null);
   // 注意：不排除 from===to ——把非门输出接回自己的输入是合法的自反馈振荡器
+  for(const cn of CIRC.nodes){
+    if(cn.type !== 'CHIP') continue;
+    if(Array.isArray(cn.autoIn)) cn.autoIn = cn.autoIn.map(id => map.get(id)).filter(Boolean);
+    if(Array.isArray(cn.autoOut)) cn.autoOut = cn.autoOut.map(id => map.get(id)).filter(Boolean);
+  }
   reindex();
   const chipNodes = CIRC.nodes.filter(n => n.type === 'CHIP');
   for(const cn of chipNodes){
@@ -3832,6 +3998,8 @@ const I18N_ROWS = [
 ["暂无芯片","No chips yet","チップはまだありません","아직 칩이 없습니다","Aún no hay chips","Aucune puce pour le moment","Noch keine Chips","Чипов пока нет"],
 ["芯片","Chip","チップ","칩","Chip","Puce","Chip","Чип"],
 ["封装为芯片","Encapsulate as chip","チップとしてカプセル化","칩으로 캡슐화","Encapsular como chip","Encapsuler en puce","Als Chip kapseln","Инкапсулировать в чип"],
+["展开（恢复内部电路）","Expand (restore inner circuit)","展開（内部回路を復元）","펼치기(내부 회로 복원)","Expandir (restaurar circuito interior)","Déplier (restaurer le circuit interne)","Auseinanderziehen (Innenschaltung wiederherstellen)","Развернуть (восстановить схему)"],
+["展开选中芯片","Expand selected chips","選択チップを展開","선택한 칩 펼치기","Expandir chips seleccionados","Déplier les puces sélectionnées","Ausgewählte Chips auseinanderziehen","Развернуть выбранные чипы"],
 ["取消选择","Clear selection","選択を解除","선택 해제","Limpiar selección","Effacer la sélection","Auswahl aufheben","Снять выделение"],
 ["已框选","Selected","選択済み","선택됨","Seleccionados","Sélectionnés","Ausgewählt","Выбрано"],
 ["个元件","parts","個の部品","개 부품","piezas","composants","Bauteile","элементов"],
@@ -5219,12 +5387,21 @@ function finishBox(){
 
 function openSelCtx(cx, cy){
   const n = ui.boxSel.size;
+  const chips = [...ui.boxSel].map(id => CIRC.byId.get(id)).filter(x => x && x.type === 'CHIP' && !x.hidden);
   showCtx('<div class="ct-title">已框选 '+n+' 个元件</div>' +
     '<div class="ct-item" data-act="encap">封装为芯片</div>' +
+    (chips.length ? '<div class="ct-item" data-act="expandsel">展开选中芯片</div>' : '') +
     '<div class="ct-item" data-act="clearbox">取消选择</div>', cx, cy);
   ctxEl.querySelectorAll('[data-act]').forEach(el => el.addEventListener('click', () => {
     const act = el.dataset.act;
     if(act === 'encap'){ try{ encapsulateSelection(); } catch(e){ toast(String(e.message||e), true); } }
+    else if(act === 'expandsel'){
+      try{
+        for(const ch of chips) if(CIRC.byId.get(ch.id)) expandChip(ch);
+        ui.boxSel.clear(); ui.sel = null; renderInspector(); fitView(); pushUndo();
+        toast('已展开 ' + chips.length + ' 个芯片');
+      }catch(e){ toast(String(e.message||e), true); }
+    }
     else if(act === 'clearbox'){ ui.boxSel.clear(); renderInspector(); }
     closeCtx();
   }));
@@ -5854,6 +6031,7 @@ function openNodeCtx(n, cx, cy){
   }
   if(n.type === 'ROM') h += '<div class="ct-item" data-act="editrom">编辑程序…</div>';
   if(n.type === 'I4004') h += '<div class="ct-item" data-act="editrom">编辑 4004 程序 RAM…</div>';
+  if(n.type === 'CHIP') h += '<div class="ct-item" data-act="expandchip">展开（恢复内部电路）</div>';
   if(n.type === 'SCR'){
     h += '<div class="ct-row"><span>列</span><input type="number" id="ctxCols" min="2" max="16" value="' + (n.cols||8) + '">'
        + '<span>行</span><input type="number" id="ctxRows" min="2" max="16" value="' + (n.rows||8) + '"></div>';
@@ -5903,6 +6081,15 @@ function openNodeCtx(n, cx, cy){
     else if(act === 'add'){ closeCtx(); openAddCtx(cx, cy); }
     else if(act === 'clearfb'){ if(n.cells) n.cells.fill(0); n.cx = 0; n.cy = 0; closeCtx(); }
     else if(act === 'editrom'){ closeCtx(); openRomEditor(n); }
+    else if(act === 'expandchip'){
+      closeCtx();
+      const oldName = (chipById(n.chipId) || {}).name || n.label || '芯片';
+      try{
+        expandChip(n);
+        ui.sel = null; renderInspector(); fitView(); pushUndo();
+        toast('已展开芯片：' + oldName);
+      }catch(e){ toast(String(e.message||e), true); }
+    }
   }));
 }
 
@@ -6370,7 +6557,7 @@ globalThis.LAB = {
   simMode: () => (Math.min(SET.hzCap, ui.hz) > VFPS_HI ? 'virtual' : 'real'),
   VFPS, VFPS_HI,
   setSegDigits, setScrSize, readIn, openAddCtx, openNodeCtx, closeCtx, openRomEditor, closeRomEditor,
-  CHIPS, chipById, addChipDef, encapsulateNodes, placeChip, renderChipLib, saveChipLib, setBoxMode,
+  CHIPS, chipById, addChipDef, encapsulateNodes, expandChip, placeChip, renderChipLib, saveChipLib, setBoxMode,
   normalizeAiModel, aiMsgs, aiHistory, aiSystemPrompt, aiRequestPayload
 };
 
