@@ -4946,6 +4946,27 @@ function aiExtractJson(text){
   return t;
 }
 
+/* 发给模型的历史：assistant 必须是 JSON（旧版写的“已生成并应用电路…”摘要会误导模型），过长省略 */
+function aiHistory(){
+  const valid = [];
+  for(const m of aiMsgs){
+    if(m.role === 'assistant'){
+      const c = String(m.content || '');
+      if(c.length > 12000 || !/^\s*\{/.test(c)) continue;
+    }
+    valid.push(m);
+  }
+  return valid.slice(-8);
+}
+
+function aiRequestPayload(){
+  return {
+    model: SET.dsModel || 'deepseek-chat',
+    messages: [{ role:'system', content: aiSystemPrompt() }].concat(aiHistory()),
+    temperature: 0.2, stream: false
+  };
+}
+
 function aiAutoLayout(nodes, wires){
   const dep = new Map(nodes.map(n => [n.id, 0]));
   for(let it=0; it<Math.min(80, nodes.length+1); it++){
@@ -5037,11 +5058,7 @@ async function aiGenerate(){
     const res = await fetch(base + '/chat/completions', {
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer ' + SET.dsKey },
-      body: JSON.stringify({
-        model: SET.dsModel || 'deepseek-chat',
-        messages: [{ role:'system', content: aiSystemPrompt() }].concat(aiMsgs.slice(-8)),
-        temperature: 0.2, stream: false
-      })
+      body: JSON.stringify(aiRequestPayload())
     });
     if(!res.ok){
       const errText = await res.text().catch(()=> '');
@@ -5050,7 +5067,9 @@ async function aiGenerate(){
     const data = await res.json();
     const content = (((data.choices || [])[0] || {}).message || {}).content || '';
     aiLogAdd('ai', content);
-    const raw = JSON.parse(aiExtractJson(content));
+    let raw;
+    try { raw = JSON.parse(aiExtractJson(content)); }
+    catch(e){ throw new Error('AI 返回的内容不是合法 JSON：' + String(content).slice(0, 160)); }
     const model = normalizeAiModel(raw);
     stop();
     applyModel(model);
@@ -5059,7 +5078,7 @@ async function aiGenerate(){
     fitView(); renderInspector();
     document.getElementById('noteBody').innerHTML = '<b>AI 生成的电路</b>：' + model.nodes.length + ' 个元件 / ' + model.wires.length + ' 条连线。';
     document.getElementById('optBox').innerHTML = '';
-    aiMsgs.push({ role:'assistant', content:'已生成并应用电路（' + model.nodes.length + ' 个元件，' + model.wires.length + ' 条连线）。' });
+    aiMsgs.push({ role:'assistant', content: JSON.stringify(raw) });
     tip.textContent = '已应用到画布。可以继续描述修改要求。';
     toast('AI 电路已应用到画布');
   }catch(err){
@@ -5099,7 +5118,7 @@ globalThis.LAB = {
   simMode: () => (Math.min(SET.hzCap, ui.hz) > VFPS_HI ? 'virtual' : 'real'),
   VFPS, VFPS_HI,
   setSegDigits, setScrSize, readIn, openAddCtx, openNodeCtx, closeCtx, openRomEditor, closeRomEditor,
-  normalizeAiModel
+  normalizeAiModel, aiMsgs, aiHistory, aiSystemPrompt, aiRequestPayload
 };
 
 buildPalette();
