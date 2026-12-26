@@ -1,0 +1,24 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+
+# 本地临时文件
+_*.js
+_*.html
+_interact.tmp.*
+*.log
+*.tmp
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 凭据：绝对不要提交
+.env
+.env.*
+sk-*.txt
+*.key
+*.pem
