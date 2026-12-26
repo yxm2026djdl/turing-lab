@@ -93,7 +93,7 @@ const probe = [
   '    L.start(); T("运行状态", L.ui.running === true);',
   '    L.stop(); T("暂停状态", L.ui.running === false);',
 
-  '    ["ai","basic","nand","latch","dff","toggle","counter","adder","fulladder","decoder","mux","parity","lfsr","dlatch","ring","r110","cpu","i4004","i8086","i8086scr","i8086x","i8086frame","i8086clock","display","riscv","serv","pcf8574","i8086v2scr","i8086v2","ramdemo","blank"].forEach(function(id){',
+  '    ["ai","basic","nand","latch","dff","toggle","counter","adder","fulladder","decoder","mux","parity","lfsr","dlatch","ring","r110","cpu","i4004full","i4004","i8086","i8086scr","i8086x","i8086frame","i8086clock","display","riscv","serv","pcf8574","i8086v2scr","i8086v2","ramdemo","blank"].forEach(function(id){',
   '      L.loadPreset(id, {}, true);',
   '      T("切换预设 " + id, true);',
   '    });',
@@ -118,6 +118,24 @@ const probe = [
   '    });',
   '    var actRow = document.querySelector("#selBody .proglist tr.act");',
   '    T("4004 当前指令高亮跟随 PC", !!actRow && +actRow.getAttribute("data-addr") === pcv && pcv === 2, "pc=" + pcv + " hi=" + (actRow ? actRow.getAttribute("data-addr") : "none"));',
+
+  // Intel 4004 完整核：组件、程序 RAM、时序、检查器
+  '    L.loadPreset("i4004full", {}, true);',
+  '    L.stop();',
+  '    var cpuF = L.CIRC.nodes.filter(function(n){return n.type==="I4004";})[0];',
+  '    T("4004 完整核元件存在", !!cpuF && cpuF.type === "I4004");',
+  '    T("4004 完整核程序 RAM 4096 字节", !!cpuF && cpuF.prog.length === 4096);',
+  '    for(var i=0;i<8;i++) L.clockPulse();',
+  '    T("4004 完整核 2 字节指令第 8 拍只取指", cpuF.pc === 1 && cpuF.pendingOp === 1, "pc=" + cpuF.pc + " pending=" + cpuF.pendingOp);',
+  '    for(var i=0;i<8;i++) L.clockPulse();',
+  '    T("4004 完整核 FIM 16 拍完成", cpuF.pc === 2 && cpuF.pendingOp === 0 && cpuF.insns === 1, "pc=" + cpuF.pc + " insns=" + cpuF.insns);',
+  '    L.ui.sel = {kind:"node", id:cpuF.id}; L.renderInspector();',
+  '    T("4004 完整核检查器显示寄存器", !!document.getElementById("i4004State") && document.getElementById("i4004State").textContent.indexOf("R15") >= 0);',
+  '    L.openRomEditor(cpuF);',
+  '    var taF = document.getElementById("romHex");',
+  '    T("4004 完整核程序 RAM 编辑器可打开", !!taF && taF.style.display !== "none" && taF.value.length > 10000);',
+  '    L.closeRomEditor(false);',
+  '    T("4004 完整核程序 RAM 编辑器可取消关闭", !document.getElementById("romModal").classList.contains("show"));',
 
   '    L.loadPreset("adder", {}, true);',
   '    var k0 = L.cam.k;',

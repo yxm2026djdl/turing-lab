@@ -342,6 +342,128 @@ assert(a4004()===10 && c4004()===0, '4004 SUB：3−9=10，CY=0（有借位）')
 clockPulse(); clockPulse();
 assert(a4004()===0, '4004 JCN：CY=0 时不跳，顺序执行 LDM 0');
 
+/* 16c. Intel 4004 完整核：45 条指令 / 寄存器 / 堆栈 / 内存 / 时序 */
+function load4004Full(prog){
+  const m = preset4004Full();
+  const c0 = m.nodes.find(n=>n.type==='I4004');
+  c0.prog = new Array(4096).fill(0);
+  if(prog) for(let i=0;i<prog.length;i++) c0.prog[i] = prog[i] & 255;
+  applyModel(m);
+  return CIRC.nodes.find(n=>n.type==='I4004');
+}
+function clk4004(ci, n){ for(let i=0;i<n;i++) clockPulse(); }
+function one4004(prog, clocks, setup){
+  const ci = load4004Full(prog);
+  if(setup) setup(ci);
+  clk4004(ci, clocks);
+  return ci;
+}
+
+/* 时序：1 字 8 拍；2 字先取指、再取操作数，共 16 拍 */
+let ci = load4004Full([0xD5]);                 // LDM 5
+clk4004(ci, 7);
+assert(ci.acc === 0 && ci.pc === 0 && ci.insns === 0, '4004 完整核：前 7 个时钟还没执行');
+clockPulse();
+assert(ci.acc === 5 && ci.pc === 1 && ci.insns === 1, '4004 完整核：LDM 在 8 个时钟后完成');
+ci = load4004Full([0x41, 0x23]);               // JUN 0x123
+clk4004(ci, 8);
+assert(ci.pc === 1 && ci.pendingOp === 1, '4004 完整核：2 字节指令第 8 拍只取指');
+clk4004(ci, 8);
+assert(ci.pc === 0x123 && ci.pendingOp === 0 && ci.insns === 1, '4004 完整核：JUN 在 16 个时钟后完成');
+
+/* 寄存器组 / 8 位寄存器对 */
+ci = one4004([0x24,0x3C], 16);                 // FIM 2, 0x3C -> R4=3,R5=C
+assert(ci.regs[4]===3 && ci.regs[5]===12, '4004 完整核：FIM 写寄存器对');
+ci = one4004([0x25], 8, c=>{ c.regs[4]=0x5A>>4; c.regs[5]=0x5A&15; }); // SRC 2
+assert(ci.cmd === 0x5A, '4004 完整核：SRC 输出 8 位命令寄存器');
+ci = one4004([0x64], 8, c=>{ c.regs[4]=15; }); // INC R4
+assert(ci.regs[4]===0, '4004 完整核：INC 回绕到 0');
+ci = one4004([0x84], 8, c=>{ c.regs[4]=7; c.acc=9; c.cy=1; }); // ADD R4
+assert(ci.acc===1 && ci.cy===1, '4004 完整核：ADD 带进位 (9+7+1)');
+ci = one4004([0x94], 8, c=>{ c.regs[4]=3; c.acc=5; c.cy=0; }); // SUB R4
+assert(ci.acc===2 && ci.cy===1, '4004 完整核：SUB 无借位时 CY=1');
+ci = one4004([0x94], 8, c=>{ c.regs[4]=9; c.acc=3; c.cy=0; }); // SUB R4
+assert(ci.acc===10 && ci.cy===0, '4004 完整核：SUB 有借位时 CY=0');
+ci = one4004([0xA4], 8, c=>{ c.regs[4]=9; }); // LD R4
+assert(ci.acc===9, '4004 完整核：LD 从寄存器取数');
+ci = one4004([0xB4], 8, c=>{ c.regs[4]=9; c.acc=3; }); // XCH R4
+assert(ci.acc===9 && ci.regs[4]===3, '4004 完整核：XCH 交换 ACC 与寄存器');
+ci = one4004([0xD7], 8);
+assert(ci.acc===7, '4004 完整核：LDM 7');
+
+/* 控制流：条件位、嵌套堆栈、页内寻址 */
+ci = one4004([0x14,0x20], 16, c=>{ c.acc=0; c.cy=0; });       // JCN C2,0x20
+assert(ci.pc===0x20, '4004 完整核：JCN ACC=0 跳转');
+ci = one4004([0x14,0x20], 16, c=>{ c.acc=1; c.cy=0; });
+assert(ci.pc===2, '4004 完整核：JCN 条件不成立顺序执行');
+ci = one4004([0x12,0x20], 16, c=>{ c.cy=1; });                 // JCN C3,0x20
+assert(ci.pc===0x20, '4004 完整核：JCN CY=1 跳转');
+ci = one4004([0x1C,0x20], 16, c=>{ c.acc=1; });                // JCN 反相 C2
+assert(ci.pc===0x20, '4004 完整核：JCN 条件取反（ACC!=0）');
+ci = one4004([0x31], 8, c=>{ c.regs[0]=2; c.regs[1]=0; }); // JIN 0
+assert(ci.pc===0x20, '4004 完整核：JIN 页内间接跳转');
+ci = one4004([0x70,0x20], 16, c=>{ c.regs[0]=0; });            // ISZ R0,0x20
+assert(ci.regs[0]===1 && ci.pc===0x20, '4004 完整核：ISZ 非零跳转');
+ci = one4004([0x70,0x20], 16, c=>{ c.regs[0]=15; });
+assert(ci.regs[0]===0 && ci.pc===2, '4004 完整核：ISZ 归零不跳转');
+ci = one4004([0x3C], 8, c=>{ c.regs[0]=1; c.regs[1]=0; c.pc=0; c.prog[0x10]=0xAB; }); // FIN 6
+assert(ci.regs[12]===10 && ci.regs[13]===11 && ci.pc===1, '4004 完整核：FIN 通过 R0/R1 取 ROM 字节');
+const pJms = new Array(0x21).fill(0); pJms[0]=0x50; pJms[1]=0x20; pJms[0x20]=0xC5;
+ci = one4004(pJms, 16);
+assert(ci.pc===0x20 && ci.sp===1 && ci.stack[2]===2, '4004 完整核：JMS 压栈并跳到 0x20');
+clk4004(ci, 8);
+assert(ci.pc===2 && ci.sp===2 && ci.acc===5, '4004 完整核：BBL 弹出返回地址并装载 ACC');
+
+/* RAM / 状态字符 / 端口 / WPM */
+ci = one4004([0xE0,0xE9], 16, c=>{ c.acc=7; });   // WRM; RDM
+assert(ci.ram[0]===7 && ci.acc===7, '4004 完整核：WRM / RDM');
+ci = one4004([0xEB], 8, c=>{ c.ram[0]=3; c.acc=4; c.cy=1; }); // ADM
+assert(ci.acc===8 && ci.cy===0, '4004 完整核：ADM 带进位加法');
+ci = one4004([0xE8], 8, c=>{ c.ram[0]=3; c.acc=5; c.cy=0; }); // SBM
+assert(ci.acc===2 && ci.cy===1, '4004 完整核：SBM 借位');
+ci = one4004([0xE4,0xEC], 16, c=>{ c.cmd=0x30; c.acc=9; }); // WR0; RD0
+assert(ci.acc===9, '4004 完整核：WR0 / RD0 状态字符');
+ci = one4004([0xE1], 8, c=>{ c.acc=6; });      // WMP
+assert(ci.ramPorts[0]===6, '4004 完整核：WMP 写 RAM 端口');
+ci = one4004([0xE2,0xEA], 16, c=>{ c.cmd=0x10; c.acc=0xA; }); // WRR; RDR
+assert(ci.acc===0xA, '4004 完整核：WRR / RDR ROM 端口');
+ci = one4004([0xE3,0xE3], 16, c=>{ c.cmd=0; c.romPort[14]=1; c.wpmLeft=1; c.acc=0xA; });
+assert(ci.pram[0]===0xAA, '4004 完整核：WPM 左/右半字节写入程序 RAM');
+
+/* 累加器组：F0-FD */
+ci = one4004([0xF0], 8, c=>{ c.acc=5; c.cy=1; }); assert(ci.acc===0 && ci.cy===0, '4004 完整核：CLB');
+ci = one4004([0xF2], 8, c=>{ c.acc=15; }); assert(ci.acc===0 && ci.cy===1, '4004 完整核：IAC 溢出');
+ci = one4004([0xF5], 8, c=>{ c.acc=9; c.cy=1; }); assert(ci.acc===3 && ci.cy===1, '4004 完整核：RAL 带进位左移');
+ci = one4004([0xF6], 8, c=>{ c.acc=3; c.cy=1; }); assert(ci.acc===9 && ci.cy===1, '4004 完整核：RAR 带进位右移');
+ci = one4004([0xF8], 8, c=>{ c.acc=0; c.cy=1; }); assert(ci.acc===15 && ci.cy===0, '4004 完整核：DAC 0-1 借位');
+ci = one4004([0xF8], 8, c=>{ c.acc=5; c.cy=0; }); assert(ci.acc===4 && ci.cy===1, '4004 完整核：DAC 无借位');
+ci = one4004([0xFB], 8, c=>{ c.acc=15; c.cy=0; }); assert(ci.acc===5 && ci.cy===1, '4004 完整核：DAA 十进制调整');
+ci = one4004([0xF9], 8, c=>{ c.cy=0; }); assert(ci.acc===9 && ci.cy===0, '4004 完整核：TCS CY=0 -> 9');
+ci = one4004([0xF9], 8, c=>{ c.cy=1; }); assert(ci.acc===10 && ci.cy===0, '4004 完整核：TCS CY=1 -> 10');
+ci = one4004([0xFC], 8, c=>{ c.acc=8; }); assert(ci.acc===4, '4004 完整核：KBP 8 -> 4');
+ci = one4004([0xFD], 8, c=>{ c.acc=5; }); assert(ci.bank===5, '4004 完整核：DCL 选择 RAM 体');
+ci = one4004([0xF7], 8, c=>{ c.acc=0; c.cy=1; }); // TCC
+assert(ci.acc===1 && ci.cy===0, '4004 完整核：TCC 把 CY 装入 ACC');
+ci = one4004([0xF1,0xF3,0xF4,0xFA], 32, c=>{ c.acc=5; c.cy=1; });
+assert(ci.acc===10 && ci.cy===1, '4004 完整核：CLC / CMC / CMA / STC');
+ci = one4004([0x11,0x20], 16);                    // JCN C4，测试脚未接 = 低
+assert(ci.pc===0x20, '4004 完整核：JCN 测试引脚低电平跳转');
+ci = one4004([0x11,0x20], 16, c=>{ setInput(find('TEST'), 1); });
+assert(ci.pc===2, '4004 完整核：JCN 测试引脚高电平不跳转');
+
+/* 保存 / 载入：程序 RAM 必须保留 4096 字节；复位保留程序并清状态 */
+applyModel(preset4004Full());
+const savedFull = exportModel();
+const savedCpu = savedFull.nodes.find(n=>n.type==='I4004');
+assert(savedCpu && savedCpu.prog.length===4096 && savedCpu.prog[0]===0x20, '4004 完整核：导出模型保留 4096 字节程序 RAM');
+applyModel(savedFull);
+const cRestored = CIRC.nodes.find(n=>n.type==='I4004');
+assert(cRestored && cRestored.prog[0]===0x20 && cRestored.pc===0, '4004 完整核：载入模型恢复程序 RAM 并复位');
+clk4004(cRestored, 16);
+assert(cRestored.pc===2, '4004 完整核：FIM 执行后 PC=2');
+resetSim();
+assert(cRestored.pc===0 && cRestored.insns===0 && cRestored.prog[0]===0x20, '4004 完整核：复位清状态但保留程序 RAM');
+
 
 /* 17. Intel 8086 子集：与参考模型逐拍比对 */
 applyModel(preset8086());
