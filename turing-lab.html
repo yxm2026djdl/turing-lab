@@ -582,7 +582,6 @@ const DEFS = {
   DFF:  { ins:2, outs:1, w:120, h:88, name:'D 触发器', tag:'DFF'  },
   ROM:  { ins:4, outs:8, w:172, h:236, name:'程序存储器', tag:'ROM'  },
   SCR:  { ins:7, outs:0, w:300, h:280, name:'屏幕',     tag:'SCR'  },
-  CLK32:{ ins:1, outs:0, w:520, h:480, name:'32×32 时钟屏', tag:'CLK32' },
   SEG:  { ins:4, outs:0, w:150, h:96,  name:'数码管',   tag:'SEG'  },
   RAM:  { ins:17, outs:8, w:172, h:330, name:'数据存储器', tag:'RAM'  },
   KEY:  { ins:0, outs:1, w:104, h:60, name:'按键开关', tag:'KEY' },
@@ -638,8 +637,7 @@ function nodeModel(n){
   if(n.prog) o.prog = n.prog.slice();
   if(n.isa) o.isa = n.isa;
   if(n.hz) o.hz = n.hz;
-  if(n.type==='SCR'){ o.cols = n.cols; o.rows = n.rows; o.cells = n.cells; o.cx = n.cx; o.cy = n.cy; }
-  if(n.type==='CLK32'){ o.cols = n.cols; o.rows = n.rows; o.cells = n.cells; o.sec = n.sec; o.min = n.min; o.hour = n.hour; }
+  if(n.type==='SCR'){ o.cols = n.cols; o.rows = n.rows; o.cells = n.cells; o.cx = n.cx; o.cy = n.cy; if(n.shader) o.shader = n.shader; if(n.shader==='clock'){ o.sec = n.sec; o.min = n.min; o.hour = n.hour; } }
   if(n.type==='SEG') o.digits = n.digits;
   if(n.type==='RAM'){ o.words = n.words; o.cells = n.mem; }
   if(n.type==='RAM16') o.mem = Array.from(n.mem||[]);
@@ -979,13 +977,13 @@ function renderClock32(n){
   line(15.5,15.5, 15.5+Math.cos(as)*13.2, 15.5+Math.sin(as)*13.2);
   for(const [x,y] of [[15,15],[16,15],[15,16],[16,16]]) put(x,y);
 }
-function setupClock32(n){
-  n.cols = 32; n.rows = 32; n.ins = 1; n.outs = 0;
-  n.w = 520; n.h = 480;
-  n.cells = new Array(32*32).fill(0);
+function setupClockScreen(n){
+  setScrSize(n, 32, 32);
+  n.shader = 'clock';
+  n.cells.fill(0);
   n.cx = -1; n.cy = -1;
   n.sec = 0; n.min = 0; n.hour = 12;
-  n.prevTick = 0; n.fresh = 1;
+  n.fresh = 1;
   renderClock32(n);
   return n;
 }
@@ -1000,6 +998,18 @@ function setRamSize(n, words){
 }
 /* 在采样相位执行一次动作：先移动光标，再按 D/S 电平点亮/熄灭，最后处理清屏 */
 function scrApply(n, mask){
+  if(n.shader === 'clock'){
+    if(mask & 64){
+      if(n.sec == null){ n.sec = 0; n.min = 0; n.hour = 12; }
+      n.sec = (n.sec + 1) % 60;
+      if(n.sec === 0){
+        n.min = ((n.min|0) + 1) % 60;
+        if(n.min === 0) n.hour = ((n.hour % 12) + 1);
+      }
+      renderClock32(n);
+    }
+    return;
+  }
   const cols = n.cols||8, rows = n.rows||8;
   if(!n.cells || n.cells.length !== cols*rows){ n.cells = new Array(cols*rows).fill(0); n.cx = 0; n.cy = 0; }
   if(mask & 1) n.cx = ((n.cx||0) + 1) % cols;
@@ -1207,21 +1217,6 @@ function evaluate(id){
       if(mask){ n.act = (n.act||0) | mask; SIM.pending.add(n.id); }
       return;
     }
-    case 'CLK32': {
-      if(n.fresh) return;
-      const t = readIn(n,0) ? 1 : 0;
-      if(t===1 && !n.prevTick){
-        if(n.sec == null){ n.sec = 0; n.min = 0; n.hour = 12; }
-        n.sec = (n.sec + 1) % 60;
-        if(n.sec === 0){
-          n.min = ((n.min|0) + 1) % 60;
-          if(n.min === 0) n.hour = ((n.hour % 12) + 1);
-        }
-        renderClock32(n);
-      }
-      n.prevTick = t;
-      return;
-    }
     case 'DFF': {
       const c = readIn(n,1);
       if(c===1 && !n.prevClk) SIM.pending.add(n.id);
@@ -1419,13 +1414,14 @@ function resetSim(keepScreen){
     n.out = n.outs[0];
     n.on = false; n.prevClk = 0; n.acc = 0;
     if(n.type==='SCR'){
-      if(!keepScreen){ if(n.cells) n.cells.fill(0); n.cx = 0; n.cy = 0; }
+      if(n.shader === 'clock'){
+        if(!n.cells || n.cells.length !== 1024) n.cells = new Array(1024).fill(0);
+        n.cells.fill(0); n.sec = 0; n.min = 0; n.hour = 12; n.cx = -1; n.cy = -1;
+        renderClock32(n);
+      } else if(!keepScreen){
+        if(n.cells) n.cells.fill(0); n.cx = 0; n.cy = 0;
+      }
       n.p7 = [0,0,0,0,0,0,0]; n.act = 0; n.fresh = 1;
-    }
-    if(n.type==='CLK32'){
-      if(!n.cells || n.cells.length !== 1024) n.cells = new Array(1024).fill(0);
-      n.cells.fill(0); n.sec = 0; n.min = 0; n.hour = 12; n.prevTick = 0; n.fresh = 1;
-      renderClock32(n);
     }
     if(n.type==='RAM'){ n.prevClk = 0; n.wr = null; }
     if(n.type==='KEY') n.idx = n.idx|0;
@@ -1445,11 +1441,6 @@ function resetSim(keepScreen){
     if(n.type==='SCR' && n.fresh){
       n.p7 = [0,1,2,3,4,5,6].map(i => readIn(n,i) ? 1 : 0);
       n.act = 0; n.fresh = 0;
-    }
-    if(n.type==='CLK32' && n.fresh){
-      n.prevTick = readIn(n,0) ? 1 : 0;
-      n.fresh = 0;
-      renderClock32(n);
     }
   }
   if(globalThis.CORE_RESET) globalThis.CORE_RESET();
@@ -1515,17 +1506,15 @@ function applyModel(model){
     if(n.type==='SCR'){
       setScrSize(node, n.cols, n.rows);
       if(Array.isArray(n.cells)) for(let i=0;i<Math.min(n.cells.length,node.cells.length);i++) node.cells[i] = n.cells[i]?1:0;
-      node.cx = Math.max(0, Math.min(node.cols-1, n.cx|0 || 0));
-      node.cy = Math.max(0, Math.min(node.rows-1, n.cy|0 || 0));
-    }
-    if(n.type==='CLK32'){
-      node.cols = 32; node.rows = 32; node.ins = 1; node.outs = 0; node.w = 520; node.h = 480;
-      node.cells = new Array(1024).fill(0);
-      if(Array.isArray(n.cells)) for(let i=0;i<1024;i++) node.cells[i] = n.cells[i]?1:0;
-      node.cx = -1; node.cy = -1;
-      node.sec = n.sec|0 || 0; node.min = n.min|0 || 0; node.hour = n.hour|0 || 12;
-      node.prevTick = 0; node.fresh = 1;
-      renderClock32(node);
+      if(n.shader === 'clock'){
+        node.shader = 'clock';
+        node.sec = n.sec|0 || 0; node.min = n.min|0 || 0; node.hour = n.hour|0 || 12;
+        node.cx = -1; node.cy = -1;
+        renderClock32(node);
+      } else {
+        node.cx = Math.max(0, Math.min(node.cols-1, n.cx|0 || 0));
+        node.cy = Math.max(0, Math.min(node.rows-1, n.cy|0 || 0));
+      }
     }
     if(n.type==='SEG') setSegDigits(node, n.digits|0 || 1);
     if(n.type==='RAM'){
@@ -2841,9 +2830,9 @@ function preset8051Full(){
   }
   const tx = N('LED', 770, 560, 'TX');
   put(S(cpu, 8), tx, 0);
-  const screen = N('CLK32', 880, 80, '32×32 时钟屏');
-  setupClock32(screen);
-  put(S(cpu, 0), screen, 0);   // P1.0 每秒翻转一次，驱动时钟屏
+  const screen = N('SCR', 880, 80, '32×32 时钟屏');
+  setupClockScreen(screen);
+  put(S(cpu, 0), screen, 6);   // P1.0 接原版屏幕的 CLK 输入，时钟 shader 每拍走一秒
   return b.done();
 }
 
@@ -4539,9 +4528,9 @@ function preset8051Gate(){
   }
   const tx = b.n('LED', 1600, 12320, 'TX');
   connect(tx, 0, OUT.txd_o[0]);
-  const screen = b.n('CLK32', 2200, 11820, '32×32 时钟屏');
-  setupClock32(screen);
-  connect(screen, 0, OUT.p1_o[0]);   // P1.0 翻转驱动时钟屏
+  const screen = b.n('SCR', 2200, 11820, '32×32 时钟屏');
+  setupClockScreen(screen);
+  connect(screen, 6, OUT.p1_o[0]);   // P1.0 接原版屏幕的 CLK 输入
 
   return b.done();
 }
@@ -4876,9 +4865,9 @@ const PRESETS = [
   { id:'i4004full', name:'Intel 4004 完整核', build:preset4004Full, autorun:true, hz:40, view:{k:0.72, x:20},
     note:'<b>Intel 4004 完整核</b>（组件级核心宏单元）。45 条指令、16 个 4 位寄存器、12 位 PC（4 KB 程序 RAM）、2048 个 4 位数据 RAM、3 个 12 位返回堆栈、8 个 RAM 体、ROM/RAM/状态端口全部实现；1 字节指令 8 个时钟、2 字节指令 16 个时钟。<br><br>指令编码和条件位与真机一致：LDM / ADD / SUB、FIM / SRC / FIN / JIN、JUN / JMS / BBL、ISZ / JCN、WRM / RDM / ADM / SBM、WR0–3 / RD0–3、WMP / WRR / WPM、DAA / DAC / IAC / KBP 等。<b>程序在核心内部的程序 RAM 里，可右键改写</b>（不是预烧 ROM）。<br><br>当前演示：R4=1，主程序通过两级子程序把 RAM[0] 加一，并把结果显示到 ACC；选中 4004 可查看 PC、16 个寄存器、堆栈、当前指令与 RAM 状态。原门级教学子集仍保留在「Intel 4004 教学子集」预设。' },
   { id:'i8051full', name:'Intel 8051 完整核', build:preset8051Full, autorun:true, hz:40, view:{k:0.68, x:20},
-    note:'<b>Intel 8051 完整核</b>（组件级核心宏单元）。111 条指令、4 组寄存器体 R0–R7、128 字节内部 RAM、128 字节 SFR、12 时钟/机器周期、4 KB 程序 RAM、64 KB 外部数据 RAM（MOVX）、Timer0/1、5 个中断源、P0–P3 端口与 UART 发送。<br><br>指令按 8051 真实编码执行：ADD/ADDC/SUBB、ANL/ORL/XRL、MOV/MOVC/MOVX、PUSH/POP、CJNE、DJNZ、JBC/JB/JNB、AJMP/LJMP/ACALL/LCALL/SJMP、MUL/DIV、DA A、位操作等。引脚：入 0=CLK、1=RST、2=INT0、3=INT1、4=T0、5=T1、6=RX；出 0–7=P1.0–P1.7、8=TXD（P3.1）。<br><br>当前演示：Timer0 方式 2 每两个机器周期溢出，IE=0x82 开 EA+ET0，中断服务程序 <em>INC P1</em>；右侧 8 盏灯显示 P1。P1.0 同时驱动一个 <b>32×32 时钟屏</b>：屏幕用 1024 个像素实时画模拟时钟，时钟由 8051 的 P1.0 翻转推进（40 Hz 时约 1.2 秒一格，未校准，只跟随仿真时钟）。选中 8051 可看 PC、A/B/PSW/SP/DPTR、4 组寄存器、定时器与端口；右键可编辑 8051 程序 RAM。<b>程序在 RAM 里，不是预烧 ROM</b>。这是组件级核心，不是门级逐管还原。' },
+    note:'<b>Intel 8051 完整核</b>（组件级核心宏单元）。111 条指令、4 组寄存器体 R0–R7、128 字节内部 RAM、128 字节 SFR、12 时钟/机器周期、4 KB 程序 RAM、64 KB 外部数据 RAM（MOVX）、Timer0/1、5 个中断源、P0–P3 端口与 UART 发送。<br><br>指令按 8051 真实编码执行：ADD/ADDC/SUBB、ANL/ORL/XRL、MOV/MOVC/MOVX、PUSH/POP、CJNE、DJNZ、JBC/JB/JNB、AJMP/LJMP/ACALL/LCALL/SJMP、MUL/DIV、DA A、位操作等。引脚：入 0=CLK、1=RST、2=INT0、3=INT1、4=T0、5=T1、6=RX；出 0–7=P1.0–P1.7、8=TXD（P3.1）。<br><br>当前演示：Timer0 方式 2 每两个机器周期溢出，IE=0x82 开 EA+ET0，中断服务程序 <em>INC P1</em>；右侧 8 盏灯显示 P1。P1.0 同时驱动一个 <b>32×32 时钟屏</b>（复用原版 SCR 的 clock shader，不是新元件）：屏幕用 1024 个像素实时画模拟时钟，时钟由 8051 的 P1.0 翻转推进（40 Hz 时约 1.2 秒一格，未校准，只跟随仿真时钟）。选中 8051 可看 PC、A/B/PSW/SP/DPTR、4 组寄存器、定时器与端口；右键可编辑 8051 程序 RAM。<b>程序在 RAM 里，不是预烧 ROM</b>。这是组件级核心，不是门级逐管还原。' },
   { id:'i8051gate', name:'Intel 8051 门级核（晶体管级）', build:preset8051Gate, autorun:true, hz:12, view:{k:0.07, x:20},
-    note:'<b>Intel 8051 门级核</b>（oc8051 RTL 经 Yosys 综合，CPU + Timer0/1 + UART + 中断 + P0–P3 端口；为对齐 8051 关闭了 Timer2）。画布上是 8,880 个门/触发器（629 个 DFF）和几个存储器宏：4 KB 程序 RAM、内部 256×8 RAM、64 KB 外部数据 RAM；它们按真实芯片同样作为宏单元，不展开成晶体管。<br><br>演示程序与组件级 8051 相同：Timer0 方式 2 中断 → INC P1；P1 的 8 盏灯显示计数值，P1.0 同时驱动 32×32 时钟屏（屏幕内容为模拟时钟，12 Hz 时约 4 秒一格）。可用时钟单步观察门级流水；选中核内节点可查看实时电平。晶体管级 58,634 个 MOSFET 网表由同一门级网表展开，RAM/ROM 阵列不展开。' },
+    note:'<b>Intel 8051 门级核</b>（oc8051 RTL 经 Yosys 综合，CPU + Timer0/1 + UART + 中断 + P0–P3 端口；为对齐 8051 关闭了 Timer2）。画布上是 8,880 个门/触发器（629 个 DFF）和几个存储器宏：4 KB 程序 RAM、内部 256×8 RAM、64 KB 外部数据 RAM；它们按真实芯片同样作为宏单元，不展开成晶体管。<br><br>演示程序与组件级 8051 相同：Timer0 方式 2 中断 → INC P1；P1 的 8 盏灯显示计数值，P1.0 同时驱动原版 SCR 的 32×32 时钟 shader（屏幕内容为模拟时钟，12 Hz 时约 4 秒一格）。可用时钟单步观察门级流水；选中核内节点可查看实时电平。晶体管级 58,634 个 MOSFET 网表由同一门级网表展开，RAM/ROM 阵列不展开。' },
   { id:'tl16', name:'原创 16 位芯片：TL16', build:presetTL16, autorun:true, hz:20, view:{k:0.16, x:0},
     note:'<b>TL16</b>：原创 16 位芯片/处理器。16 个 16 位寄存器 R0–R15、16 位 ALU、16 位 PC/地址、512×16 统一程序/数据 RAM 宏、16 位记忆映射输出、链接寄存器 CALL/RET；指令固定为 2 个 16 位字。<br><br>指令集：HLT / MOV / LDI16 / ADD / SUB / AND / OR / XOR / CMP / LD / ST / JMP / CALL / RET / JZ / JNZ。RAM 与 GPIO 输出是宏/存储单元，不展开成门；CPU 数据通路、寄存器堆、译码、PC、标志和状态机全部由 DFF / 与或非 / MUX2 门级单元构成。<br><br>演示程序：R0=0、R1=1，循环 20 次计算斐波那契数并写入 0x01FF；左侧 16 盏灯显示 GPIO 的当前值。<br><br>晶体管统计：逻辑 15,666（345 DFF×18 + 1,119 MUX2×6 + 门级单元）＋512×16 6T RAM 49,152 = <b>64,818</b>，落在 10,000–100,000 区间内。' },
   { id:'rv32imac', name:'RISC-V RV32IMAC 门级核', build:presetRV32IMAC, autorun:true, hz:20, view:{k:0.55, x:0},
@@ -5040,7 +5029,6 @@ const I18N_ROWS = [
 ["数据存储器","Data RAM","データ RAM","데이터 RAM","RAM de datos","RAM données","Daten-RAM","ОЗУ данных"],
 ["显示","Display","表示","표시","Pantalla","Affichage","Anzeige","Дисплей"],
 ["屏幕","Screen","スクリーン","화면","Pantalla","Écran","Bildschirm","Экран"],
-["时钟屏","Clock screen","時計画面","시계 화면","Pantalla de reloj","Écran horloge","Uhrenbildschirm","Экран часов"],
 ["数码管","7-segment","7セグメント","7세그먼트","7 segmentos","7 segments","7-Segment","7-сегментный"],
 ["周期方波","Square wave","方形波","구형파","Onda cuadrada","Onde carrée","Rechteckwelle","Прямоугольный сигнал"],
 ["观察输出","Observe output","出力を観察","출력 관찰","Observar salida","Observer la sortie","Ausgang beobachten","Наблюдать выход"],
@@ -5677,7 +5665,7 @@ function drawRam(n){
 /* ---- 屏幕：可写像素的帧缓冲 ---- */
 function drawScr(n){
   const w = wOf(n), h = hOf(n), cols = n.cols||8, rows = n.rows||8;
-  const clock = n.type === 'CLK32';
+  const clock = n.type === 'SCR' && n.shader === 'clock';
   rr(ctx, n.x, n.y, w, h, 12);
   ctx.fillStyle = TH.nodeFill; ctx.fill();
   ctx.lineWidth = 1.9; ctx.strokeStyle = 'rgba(104,142,184,0.95)'; ctx.stroke();
@@ -5705,15 +5693,10 @@ function drawScr(n){
 
   ctx.font = '600 8px ui-monospace,Consolas,monospace';
   ctx.fillStyle = 'rgba(125,160,196,0.8)';
-  if(clock){
-    const p = pinIn(n, 0);
-    ctx.fillText('TICK', n.x + 6, p.y);
-  } else {
-    const names = ['X+','X-','Y+','Y-','D','S','CLK'];
-    for(let i=0;i<7;i++){
-      const p = pinIn(n, i);
-      ctx.fillText(names[i], n.x + 6, p.y);
-    }
+  const names = clock ? ['X+','X-','Y+','Y-','D','S','TICK'] : ['X+','X-','Y+','Y-','D','S','CLK'];
+  for(let i=0;i<7;i++){
+    const p = pinIn(n, i);
+    ctx.fillText(names[i], n.x + 6, p.y);
   }
 }
 
@@ -5789,7 +5772,7 @@ function drawNode(n){
     case 'DFF': drawDff(n); break;
     case 'ROM': drawRom(n); break;
     case 'RAM': drawRam(n); break;
-    case 'SCR': case 'CLK32': drawScr(n); break;
+    case 'SCR': drawScr(n); break;
     case 'SEG': drawSeg(n); break;
     case 'BUF': case 'MUX2': case 'DEMUX': case 'DEC24': case 'FADD': case 'CMP4':
     case 'TFF': case 'JKFF': case 'LATCH': case 'REG4': case 'CNT4': case 'VCC': case 'GND': case 'CHIP': case 'I4004': case 'I8051':
@@ -6238,7 +6221,6 @@ function placeNode(type, wx, wy){
   };
   if(type==='SEG') setSegDigits(n, 1);
   if(type==='SCR') setScrSize(n, 8, 8);
-  if(type==='CLK32') setupClock32(n);
   if(type==='RAM') setRamSize(n, 64);
   if(type==='KEY'){ n.val = 0; }
   if(type==='I4004') i4004Init(n, true);
@@ -6461,7 +6443,7 @@ const PAL = [
     ['ROM','程序存储器','16×8 字节'], ['RAM','数据存储器','16–256 字节，可读写']
   ]},
   { t:'处理器核心', items:[ ['I4004','Intel 4004','45 条指令 · 16 个 4 位寄存器'], ['I8051','Intel 8051','111 条指令 · 4 KB 程序 RAM'] ]},
-  { t:'显示', items:[ ['SCR','屏幕','光标点阵'], ['CLK32','时钟屏','32×32'], ['SEG','数码管','十六进制'] ]}
+  { t:'显示', items:[ ['SCR','屏幕','光标点阵'], ['SEG','数码管','十六进制'] ]}
 ];
 
 function palIcon(t){
@@ -6476,7 +6458,7 @@ function palIcon(t){
     case 'I4004': return `<svg viewBox="0 0 40 26"><rect x="10" y="2" width="20" height="22" rx="2.5"/><path d="M4 8h6M4 13h6M4 18h6M30 8h6M30 13h6M30 18h6"/><text x="20" y="16" text-anchor="middle" font-size="7" fill="currentColor" stroke="none">4004</text></svg>`;
     case 'I8051': return `<svg viewBox="0 0 40 26"><rect x="10" y="2" width="20" height="22" rx="2.5"/><path d="M4 8h6M4 13h6M4 18h6M30 8h6M30 13h6M30 18h6"/><text x="20" y="16" text-anchor="middle" font-size="7" fill="currentColor" stroke="none">8051</text></svg>`;
     case 'SCR': return `<svg viewBox="0 0 40 26"><rect x="5" y="4" width="30" height="18" rx="3"/><path d="M11 10h3v3h-3zM17 10h3v3h-3zM23 10h3v3h-3z" fill="currentColor" stroke="none"/></svg>`;
-    case 'CLK32': return `<svg viewBox="0 0 40 26"><circle cx="20" cy="13" r="8"/><path d="M20 8v5l3 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+
     case 'SEG': return `<svg viewBox="0 0 40 26"><rect x="13" y="3" width="14" height="20" rx="2"/><path d="M17 7h6M17 13h6M17 19h6"/></svg>`;
     case 'RAM': return `<svg viewBox="0 0 40 26"><rect x="8" y="4" width="24" height="18" rx="2"/><path d="M12 9h16M12 13h16M12 17h10"/></svg>`;
     case 'AND':  return `<svg viewBox="0 0 40 26"><path d="M7 3h11a10 10 0 0 1 0 20H7z"/></svg>`;
@@ -6868,8 +6850,10 @@ function pinLabel(n, i){
   if(n.type==='CNT4') return ['CLK','EN','RST'][i] || '?';
   if(n.type==='VCC' || n.type==='GND') return '';
   if(n.type==='ROM') return 'A' + i;
-  if(n.type==='SCR') return ['X+','X-','Y+','Y-','D','S','CLK'][i] || ('IN'+i);
-  if(n.type==='CLK32') return 'TICK';
+  if(n.type==='SCR'){
+    if(n.shader === 'clock') return ['X+','X-','Y+','Y-','D','S','TICK'][i] || ('IN'+i);
+    return ['X+','X-','Y+','Y-','D','S','CLK'][i] || ('IN'+i);
+  }
   if(n.type==='SEG') return 'D' + (i>>2) + '.' + (i&3);
   if(n.type==='RAM'){ const aw = n.aw||6; return i < aw ? 'A'+i : i < aw+8 ? 'D'+(i-aw) : i===aw+8 ? 'WE' : 'CLK'; }
   if(n.type==='RAM16') return i < 9 ? 'A'+i : (i < 25 ? 'D'+(i-9) : (i===25 ? 'WE' : 'CLK'));
