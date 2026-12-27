@@ -93,7 +93,7 @@ const probe = [
   '    L.start(); T("运行状态", L.ui.running === true);',
   '    L.stop(); T("暂停状态", L.ui.running === false);',
 
-  '    ["ai","basic","nand","latch","dff","toggle","counter","adder","fulladder","decoder","mux","parity","lfsr","dlatch","ring","r110","cpu","i4004full","i4004","i8051full","i8086","i8086scr","i8086x","i8086frame","i8086clock","display","riscv","serv","pcf8574","i8086v2scr","i8086v2","ramdemo","blank"].forEach(function(id){',
+  '    ["ai","basic","nand","latch","dff","toggle","counter","adder","fulladder","decoder","mux","parity","lfsr","dlatch","ring","r110","cpu","i4004full","i4004","i8051full","i8051gate","i8086","i8086scr","i8086x","i8086frame","i8086clock","display","riscv","serv","pcf8574","i8086v2scr","i8086v2","ramdemo","blank"].forEach(function(id){',
   '      L.loadPreset(id, {}, true);',
   '      T("切换预设 " + id, true);',
   '    });',
@@ -152,6 +152,19 @@ const probe = [
   '    T("8051 完整核程序 RAM 编辑器可打开", !!ta51 && ta51.style.display !== "none" && ta51.value.length > 10000);',
   '    L.closeRomEditor(false);',
   '    T("8051 完整核程序 RAM 编辑器可取消关闭", !document.getElementById("romModal").classList.contains("show"));',
+
+  // Intel 8051 门级核（oc8051 + Yosys 综合）
+  '    L.loadPreset("i8051gate", {}, true);',
+  '    L.stop();',
+  '    var gwbi = L.CIRC.nodes.filter(function(n){return n.type==="WBIROM";})[0];',
+  '    T("8051 门级核程序 RAM 宏存在", !!gwbi && gwbi.prog.length === 4096);',
+  '    T("8051 门级核含 629 个 DFF", L.CIRC.nodes.filter(function(n){return n.type==="DFF";}).length === 629);',
+  '    T("8051 门级核含内部 RAM 宏", !!L.CIRC.nodes.filter(function(n){return n.type==="DPRAM";})[0]);',
+  '    L.openRomEditor(gwbi);',
+  '    var taG = document.getElementById("romHex");',
+  '    T("8051 门级核程序 RAM 编辑器可打开", !!taG && taG.style.display !== "none" && taG.value.length > 10000);',
+  '    T("8051 门级核程序 RAM 编辑器标题正确", document.querySelector("#romModal h2").textContent.indexOf("8051") >= 0);',
+  '    L.closeRomEditor(false);',
 
   '    L.loadPreset("adder", {}, true);',
   '    var k0 = L.cam.k;',

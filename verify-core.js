@@ -556,6 +556,20 @@ let ug = 0;
 while(!(c51.sfr[0x18] & 0x02) && ug++ < 2000) i8051Tick(c51);
 assert((c51.sfr[0x18] & 0x02) !== 0, '8051：UART 发送完成后置 TI');
 
+/* 16e. Intel 8051 门级核：oc8051 综合网表 + 存储器宏 + POR */
+applyModel(preset8051Gate());
+const g51 = CIRC.nodes.find(n => n.type === 'WBIROM');
+const g51dff = CIRC.nodes.filter(n => n.type === 'DFF').length;
+const g51dp = CIRC.nodes.find(n => n.type === 'DPRAM');
+assert(!!g51 && g51.prog.length === 4096, '8051 门级核：WBIROM 4096 字节程序 RAM');
+assert(g51.prog[0] === 0x02 && g51.prog[1] === 0x00 && g51.prog[2] === 0x30, '8051 门级核：程序从中断向量 LJMP 0030H 开始');
+assert(g51dff === 629 && !!g51dp, '8051 门级核：629 个 DFF + 256×8 RAM 宏');
+const g51leds = CIRC.nodes.filter(n => n.type === 'LED').sort((a,b) => a.y - b.y);
+const g51p1 = () => g51leds.slice(0,8).reduce((a,l,i) => a + ((l.on?1:0)<<i), 0);
+for(let i=0;i<100;i++) clockPulse();
+assert(g51p1() === 5 && SIM.ticks === 100, '8051 门级核：Timer0 中断驱动 P1，100 拍后 P1=05');
+assert(CIRC.nodes.find(n => n.type === 'POR').out === 0, '8051 门级核：POR 在启动后释放');
+
 /* 17. Intel 8086 子集：与参考模型逐拍比对 */
 applyModel(preset8086());
 const rom86 = CIRC.nodes.find(n=>n.type==='ROM');
