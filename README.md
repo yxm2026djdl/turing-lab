@@ -1,6 +1,6 @@
 # 图灵实验室 · 与或非电路模拟器
 
-> 在线体验：[https://turing-lab-yxm.surge.sh](https://turing-lab-yxm.surge.sh)
+> 在线体验：[https://yxm2026djdl.github.io/turing-lab/](https://yxm2026djdl.github.io/turing-lab/)
 
 > **项目铁律：不许预先编好的 ROM。** 程序/图案必须由门电路、触发器或运行时写入的内存（RAM）产生，不能塞一张写死的表。
 
