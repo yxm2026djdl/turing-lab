@@ -550,10 +550,10 @@ const c51p = CIRC.nodes.find(n=>n.type==='I8051');
 let c51guard = 0;
 while(c51p.insns < 60 && c51guard++ < 200000) i8051Tick(c51p);
 assert(c51p.insns >= 60 && (c51p.sfr[0x10] & 0xFF) !== 0, '8051：Timer0 中断演示驱动 P1');
-const c51scr = CIRC.nodes.find(n => n.type === 'SCR' && n.shader === 'clock');
+const c51scr = CIRC.nodes.find(n => n.type === 'SCR' && n.cols === 32);
 assert(!!c51scr && c51scr.cells.length === 1024, '8051：32×32 时钟屏存在');
-for(let i=0;i<300;i++) clockPulse();
-assert(c51scr.sec > 0, '8051：P1.0 时钟脉冲驱动 32×32 时钟屏走时');
+for(let i=0;i<1024;i++) clockPulse();
+assert(c51scr.cells.filter(Boolean).length === 78, '8051：原版 SCR 32×32 逐像素扫描出时钟');
 /* UART：Timer1 溢出驱动移位，发送完成置 TI */
 c51 = load8051([0x75,0x89,0x20,0x75,0x8D,0xFE,0x75,0x8B,0xFE,0x75,0x98,0x40,0xD2,0x8E,0x75,0x99,0x55]);
 let ug = 0;
@@ -567,14 +567,16 @@ const g51dff = CIRC.nodes.filter(n => n.type === 'DFF').length;
 const g51dp = CIRC.nodes.find(n => n.type === 'DPRAM');
 assert(!!g51 && g51.prog.length === 4096, '8051 门级核：WBIROM 4096 字节程序 RAM');
 assert(g51.prog[0] === 0x02 && g51.prog[1] === 0x00 && g51.prog[2] === 0x30, '8051 门级核：程序从中断向量 LJMP 0030H 开始');
-assert(g51dff === 629 && !!g51dp, '8051 门级核：629 个 DFF + 256×8 RAM 宏');
+assert(g51dff === 643 && !!g51dp, '8051 门级核：oc8051 629 DFF + 时钟扫描驱动 14 DFF + 256×8 RAM 宏');
 const g51leds = CIRC.nodes.filter(n => n.type === 'LED').sort((a,b) => a.y - b.y);
 const g51p1 = () => g51leds.slice(0,8).reduce((a,l,i) => a + ((l.on?1:0)<<i), 0);
 for(let i=0;i<100;i++) clockPulse();
 assert(g51p1() === 5 && SIM.ticks === 100, '8051 门级核：Timer0 中断驱动 P1，100 拍后 P1=05');
 assert(CIRC.nodes.find(n => n.type === 'POR').out === 0, '8051 门级核：POR 在启动后释放');
-const g51scr = CIRC.nodes.find(n => n.type === 'SCR' && n.shader === 'clock');
-assert(!!g51scr && g51scr.cells.length === 1024 && g51scr.sec > 0, '8051 门级核：32×32 时钟屏由 P1.0 驱动并走时');
+const g51scr = CIRC.nodes.find(n => n.type === 'SCR' && n.cols === 32);
+assert(!!g51scr && g51scr.cells.length === 1024, '8051 门级核：原版 SCR 32×32 屏幕存在');
+for(let i=0;i<1024;i++) clockPulse();
+assert(g51scr.cells.filter(Boolean).length === 78, '8051 门级核：逐像素扫描出时钟');
 
 /* 17. Intel 8086 子集：与参考模型逐拍比对 */
 applyModel(preset8086());
