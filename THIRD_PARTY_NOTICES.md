@@ -1,4 +1,4 @@
-﻿# Third-party notices
+# Third-party notices
 
 ## oc8051
 
@@ -7,6 +7,10 @@ This repository contains generated gate-level and transistor-level netlists deri
 The oc8051 RTL files are licensed under the GNU Lesser General Public License, version 2.1 (LGPL-2.1). A copy is included at `tools/8051/LGPL-2.1.txt`; the original RTL is in `tools/8051/oc8051/`.
 
 The RTL has one functional patch: `oc8051_uart.v` declares `intr` as `output` instead of `input`. The generated netlists omit the program ROM and external data memory and keep internal RAM as a memory macro, as documented in `tools/8051/README.md`.
+
+## PicoRV32
+
+The `rv32imac` preset embeds a gate-level netlist derived from PicoRV32 (RV32IMC), copyright Claire Xenia Wolf, licensed under the ISC License. The source is in `tools/rv32imac/picorv32.v` and the license text is in `tools/rv32imac/COPYING`. The RV32A extension (`tools/rv32imac/rv32a_pcpi.v`) is original code added by this project and handles LR/SC and the AMO instructions through PicoRV32's PCPI interface.
 
 ## Yosys
 

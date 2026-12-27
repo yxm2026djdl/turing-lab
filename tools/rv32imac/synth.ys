@@ -1,0 +1,10 @@
+read_verilog tools/rv32imac/picorv32.v
+read_verilog tools/rv32imac/rv32a_pcpi.v
+read_verilog tools/rv32imac/rv32imac_top.v
+hierarchy -check -top rv32imac_top
+proc; opt; memory; opt; fsm; opt; techmap; opt; async2sync; opt
+dfflegalize -cell $_DFF_P_ x
+abc -g AND,OR,XOR,MUX
+opt_clean; flatten; opt_clean
+write_json build/rv32imac-gates.json
+stat

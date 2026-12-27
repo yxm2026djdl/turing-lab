@@ -106,6 +106,7 @@ turing-lab.html?p=r110&run=1
 | **Intel 8051 完整核** | 111 条指令、4 组寄存器体、128 字节 RAM、SFR、4 KB 程序 RAM、Timer0/1、5 中断、UART 发送（组件级，见下节） |
 | **Intel 8051 门级核 / 晶体管级网表** | oc8051 综合：8,880 个门/DFF、629 DFF，CPU+Timer0/1+UART+中断+P0–P3；58,634 MOSFET 网表（RAM/ROM 宏不展开，见下节） |
 | **原创 16 位芯片 TL16** | 16 个 16 位寄存器、16 位 ALU/PC、512×16 RAM、16 位 GPIO、CALL/RET；1,927 元件；逻辑 15,666 + RAM 49,152 = 64,818 晶体管（见下节） |
+| **RISC-V RV32IMAC 门级核** | PicoRV32 RV32IMC + 自研 RV32A PCPI；19,204 个门/DFF、2,299 DFF；M/A/C 全指令；4096×32 RAM；默认封装为芯片（见下节） |
 | **Intel 8086 v2（16 位）** | AX/BX/CX/DX+IP/CS/DS 16 位、7 标志、16 位 ALU、20 位地址加法器、真实多字节编码、ModR/M、128 字节 RAM（3,276 元件） |
 | **Intel 8086 风格核心（子集）** | 8 位 AL + FLAGS（ZF/CF/SF）+ CMP 条件跳转，152 个元件、展开 1,024 个晶体管（见下节） |
 | **8086 画图：棋盘格 / 交叉线 / 边框 / 时钟** | 同一个 8086 内核 + 4 种着色逻辑，用光标在 8×8 点阵屏上画内容（见下节） |
@@ -314,6 +315,31 @@ PC(4 DFF) ──地址──▶ ROM(16×8) ──指令字──▶ 译码 + ALU
 - **门级规模**：画布共 1,927 个元件、4,955 条连线；其中 345 个 DFF、1,119 个 MUX2、259 个 AND、79 个 OR、84 个 XOR、21 个 NOT，另有 1 个 RAM16 宏。
 - **晶体管数量**：逻辑部分按标准 CMOS 单元展开为 **15,666** 个（DFF 18T、MUX2 6T、AND/OR 6T、XOR 8T、NOT 2T）；512×16 RAM 按 6T SRAM 计 49,152 个；合计 **64,818**，满足 `>10,000 且 <100,000`。
 - **验证**：`node verify-tl16.js` 验证演示斐波那契输出、CALL/RET、LD/ST、CMP/JZ、JMP，以及晶体管数统计（8 条断言）。
+
+---
+
+## RISC-V RV32IMAC 门级核
+
+![RISC-V RV32IMAC 门级核](screens/29-rv32imac.png)
+
+新增预设 **「RISC-V RV32IMAC 门级核」**。它不是之前的 4 位 RISC-V 教学子集，而是完整的 32 位
+**RV32I + M + A + C** 门级实现，并加入 4096×32 统一程序/数据 RAM：
+
+- **内核**：PicoRV32 配置成 RV32IMC（`ENABLE_MUL=1`、`ENABLE_DIV=1`、`COMPRESSED_ISA=1`、32 个寄存器），
+  再挂一个本仓库自研的门级 **RV32A PCPI 协处理器**。PCPI 单元实现 LR.W / SC.W 与全部 AMO：
+  AMOADD / AMOSWAP / AMOXOR / AMOAND / AMOOR / AMOMIN / AMOMAX / AMOMINU / AMOMAXU。
+- **指令集**：RV32I + M（含 DIV/REM）+ A（含 LR/SC 预约语义）+ C（16 位压缩指令）。
+  不包含 Zicsr / 完整特权 CSR；PicoRV32 是多周期核，不是五级流水核。
+- **门级规模**：Yosys 综合后 **19,204 个门 / 触发器单元**，其中 **2,299 个 DFF**；不是 JS 宏单元。
+- **存储**：4096×32 统一程序/数据 RAM 作为 `RV32MEM` 存储宏，不展开成门；程序/数据都放在 RAM 中，
+  不是预烧 ROM。右键 `编辑 RV32IMAC 程序/数据 RAM…` 可改写（每字 8 位十六进制）。
+- **演示**：`M` 扩展算 `6×7=42`，`A` 扩展用 `AMOADD` 累加为 `0x54`，再用 `LR/SC` 写入 `0x1234`，
+  最后得到 **0x1288** 写入 `0x2000`；外圈 16 盏灯显示该字的低 16 位，`TRAP` 灯显示异常。
+- **画布**：为了交互流畅，预设默认只显示一个封装后的 **RV32IMAC 核**；右键 **展开（恢复内部电路）**
+  可以看到 19,204 个真实门级节点，展开后可右键 RAM 编辑程序。
+- **来源**：PicoRV32 为 ISC 许可，见 `tools/rv32imac/COPYING`；RV32A PCPI 与顶层包装为本项目代码，
+  来源说明与综合命令见 [tools/rv32imac/](tools/rv32imac/README.md)。
+- **验证**：`node verify-rv32imac.js` 检查门级规模、演示 M/A/C 结果、DIV/REM、LR/SC 失败路径等。
 
 ---
 
@@ -741,15 +767,16 @@ node verify-transistors.js preset8086 8086-transistors.json   # 1,024 个器件
 
 ## 验证
 
-附带六套自动化验证，都是用 Node 直接跑：
+附带七套自动化验证，都是用 Node 直接跑：
 
 ```bash
-node verify-core.js           # 仿真内核：336 条断言
-node verify-ui.js             # 真实交互：163 条断言（调用本机 Edge/Chrome 无头运行）
-node verify-layout.js         # 布局：35 个预设、24213 个元件，任意两个元件不许显著重叠
+node verify-core.js           # 仿真内核：337 条断言
+node verify-ui.js             # 真实交互：170 条断言（调用本机 Edge/Chrome 无头运行）
+node verify-layout.js         # 布局：36 个预设、24232 个元件，任意两个元件不许显著重叠
 node verify-transistors.js    # 晶体管级：652 / 1,024 个器件，组合单元真值表 + DFF 结构
 node verify-8051-transistors.js  # 8051 晶体管级：58,634 个 MOSFET / 9 条结构断言
 node verify-tl16.js           # 原创 TL16：指令回归 + 晶体管数统计（8 条断言）
+node verify-rv32imac.js       # RISC-V RV32IMAC：门级规模、M/A/C、DIV/REM、LR/SC
 ```
 
 `verify-core.js` 从 HTML 中抽出内嵌的仿真内核，验证：
@@ -771,7 +798,7 @@ node verify-tl16.js           # 原创 TL16：指令回归 + 晶体管数统计�
 
 `verify-ui.js` 用合成的 PointerEvent 驱动真实界面，验证点击翻转、选中、拖拽连线、
 Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、连线吸附、导出整图、
-单步时钟、35 个预设切换、4004/8086/8051/TL16 程序表的助记符与标志灯、右键菜单（添加 / 时钟频率 / ROM 编辑 / 屏幕宽高 / 数码管位数）、缩放等，
+单步时钟、36 个预设切换、4004/8086/8051/TL16/RV32IMAC 程序表的助记符与标志灯、右键菜单（添加 / 时钟频率 / ROM 编辑 / 屏幕宽高 / 数码管位数）、缩放等，
 并断言页面没有未捕获异常。
 
 `verify-layout.js` 把每个预设的元件矩形两两求交，重叠超过 4×4 就报错——
@@ -782,19 +809,21 @@ Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、
 ## 文件
 
 ```
-turing-lab.html       交付物本体：单文件模拟器（约 706 KB，无外部依赖）
-verify-core.js        仿真内核验证（Node，336 断言）
-verify-ui.js          交互验证（Node + 本机 Edge/Chrome，163 断言）
-verify-layout.js      布局验证（Node，35 个预设 / 24213 个元件无重叠）
+turing-lab.html       交付物本体：单文件模拟器（约 1.5 MB，无外部依赖）
+verify-core.js        仿真内核验证（Node，337 断言）
+verify-ui.js          交互验证（Node + 本机 Edge/Chrome，170 断言）
+verify-layout.js      布局验证（Node，36 个预设 / 24232 个元件无重叠）
 verify-transistors.js 晶体管级展开与验证（Node，652 个器件 / 9 断言）
 verify-8051-transistors.js  8051 晶体管网表结构验证（58,634 个 MOSFET / 9 断言）
 verify-tl16.js        原创 TL16 指令回归与晶体管数统计（8 断言）
+verify-rv32imac.js    RV32IMAC 门级规模、程序与扩展回归（7 断言）
 4004-transistors.json 4004 子集的 MOSFET 网表（652 器件，生成物）
 8086-transistors.json 8086 子集的 MOSFET 网表（1,024 器件，生成物）
 8051-transistors.json 8051 的 MOSFET 网表（58,634 器件，RAM/ROM 宏不展开）
 tools/8051/           oc8051 来源、合成/转换脚本、LGPL 许可
+tools/rv32imac/       PicoRV32 来源、ISC 许可、RV32A PCPI、顶层与综合脚本
 THIRD_PARTY_NOTICES.md 第三方来源与许可说明
-screens/              截图（含 26/27/28：8051 组件级/门级、TL16）
+screens/              截图（含 26/27/28/29：8051 组件级/门级、TL16、RV32IMAC）
 README.md             本文件
 ```
 
