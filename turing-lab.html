@@ -606,6 +606,8 @@ const DEFS = {
   WBIROM: { ins:18, outs:34, w:280, h:614, name:'8051 程序 RAM (WBI)', tag:'WBIROM' },
   WBDXRAM:{ ins:27, outs:10, w:270, h:500, name:'8051 外部数据 RAM (WBD)', tag:'WBDXRAM' },
   POR:    { ins:1,  outs:1,  w:100, h:68,  name:'上电复位', tag:'POR' },
+  /* 原创 TL16 16 位芯片的 512×16 程序/数据 RAM 宏单元 */
+  RAM16:  { ins:27, outs:16, w:250, h:390, name:'512×16 RAM', tag:'RAM16' },
 };
 
 const GATE_FN = {
@@ -636,6 +638,7 @@ function nodeModel(n){
   if(n.type==='SCR'){ o.cols = n.cols; o.rows = n.rows; o.cells = n.cells; o.cx = n.cx; o.cy = n.cy; }
   if(n.type==='SEG') o.digits = n.digits;
   if(n.type==='RAM'){ o.words = n.words; o.cells = n.mem; }
+  if(n.type==='RAM16') o.mem = Array.from(n.mem||[]);
   if(n.type==='CHIP'){
     o.chipId = n.chipId;
     if(Array.isArray(n.autoIn)) o.autoIn = n.autoIn.slice();
@@ -1099,6 +1102,20 @@ function evaluate(id){
       setOut(n, 9, 0);
       return;
     }
+    case 'RAM16': {
+      if(!n.mem) n.mem = new Uint16Array(512);
+      let a = 0; for(let i=0;i<9;i++) if(readIn(n,i)) a |= (1<<i);
+      const q = n.mem[a] | 0;
+      for(let b=0;b<16;b++) setOut(n, b, (q>>b)&1);
+      const we = readIn(n,25) ? 1 : 0, c = readIn(n,26) ? 1 : 0;
+      if(c===1 && !n.prevClk && we){
+        let d = 0; for(let i=0;i<16;i++) if(readIn(n,9+i)) d |= (1<<i);
+        n.wr = { a, d };
+        SIM.pending.add(n.id);
+      }
+      n.prevClk = c;
+      return;
+    }
     case 'SCR': {
       if(!n.p7) n.p7 = [0,0,0,0,0,0,0];
       if(n.fresh) return;   // 复位后的第一次收敛只收敛，不算上升沿（初值在 resetSim 末尾快照）
@@ -1248,6 +1265,7 @@ function settle(){
       if(n.type === 'SCR'){ const a = n.act|0; n.act = 0; return a; }
       if(n.type === 'RAM'){ const w = n.wr || null; n.wr = null; return w; }
       if(n.type === 'DPRAM'){ const o = { do:n.dpRead||null, wr:n.dpWrite||null }; n.dpRead = null; n.dpWrite = null; return o; }
+      if(n.type === 'RAM16'){ const w = n.wr || null; n.wr = null; return w; }
       if(n.type === 'TFF') return readIn(n,0) ? (1 - (n.outs[0]?1:0)) : (n.outs[0]?1:0);
       if(n.type === 'JKFF'){
         const j = readIn(n,0)?1:0, k = readIn(n,1)?1:0, q = n.outs[0]?1:0;
@@ -1268,6 +1286,7 @@ function settle(){
       const n = CIRC.byId.get(ids[i]);
       if(n.type === 'SCR') scrApply(n, ds[i]);
       else if(n.type === 'RAM'){ if(ds[i]){ const aw = n.aw||6; n.mem[ds[i].a & ((1<<aw)-1)] = ds[i].d & 255; schedule(n.id); } }
+      else if(n.type === 'RAM16'){ if(ds[i]){ n.mem[ds[i].a & 511] = ds[i].d & 0xFFFF; schedule(n.id); } }
       else if(n.type === 'DPRAM'){
         if(ds[i].do) for(let k=0;k<8;k++) setOut(n, k, ds[i].do[k]&1);
         if(ds[i].wr) n.mem[ds[i].wr.a & 255] = ds[i].wr.d & 255;
@@ -1307,6 +1326,7 @@ function resetSim(keepScreen){
     if(n.type==='DPRAM'){ n.prevRclk=0; n.prevWclk=0; if(!n.mem) n.mem=new Uint8Array(256); n.mem.fill(0); n.dpRead=null; n.dpWrite=null; }
     if(n.type==='WBIROM'){ if(!Array.isArray(n.prog)||n.prog.length!==4096) n.prog=new Array(4096).fill(0); }
     if(n.type==='WBDXRAM'){ if(!n.mem) n.mem=new Uint8Array(65536); n.mem.fill(0); }
+    if(n.type==='RAM16'){ if(!n.mem) n.mem=new Uint16Array(512); n.prevClk=0; n.wr=null; }
     if(n.type==='POR') n.por=0;
   }
   SIM.clock = 0; SIM.ticks = 0; SIM.osc = false;
@@ -1389,6 +1409,10 @@ function applyModel(model){
       setRamSize(node, n.words|0 || 64);
       const mc = Array.isArray(n.cells) ? n.cells : (Array.isArray(n.mem) ? n.mem : null);
       if(mc) for(let i=0;i<Math.min(mc.length,node.mem.length);i++) node.mem[i] = (mc[i]|0)&255;
+    }
+    if(n.type==='RAM16'){
+      node.mem = new Uint16Array(512);
+      if(n.mem && n.mem.length) for(let i=0;i<Math.min(512,n.mem.length);i++) node.mem[i] = (n.mem[i]|0)&0xFFFF;
     }
     return node;
   });
@@ -4389,6 +4413,200 @@ function preset8051Gate(){
   return b.done();
 }
 
+/* 原创 16 位芯片 TL16：16 个 16 位寄存器、16 位 ALU、16 位地址、512×16 RAM 宏、
+   16 位记忆映射输出、链接寄存器 CALL/RET。指令固定 2 个 16 位字。
+   门级实现：只用 DFF / AND / OR / XOR / NOT / MUX2 门级单元，RAM16 为存储宏。 */
+function presetTL16(){
+  const b = new B();
+  const N = (t,x,y,l)=>b.n(t,x,y,l||'');
+  const S = (n,p)=>({ n, p:p||0 });
+  const put = (sig,to,port)=>{ sig = (sig && sig.n !== undefined) ? sig : S(sig); b.w(sig.n, to, port||0, sig.p||0); };
+  const clock = N('CLK', 24, 24, 'CLK');
+  const C = S(clock);
+  const vcc = N('VCC', 24, 94, 'VCC');
+  const gnd = N('GND', 24, 164, 'GND');
+  const ONE = S(vcc), ZERO = S(gnd);
+
+  let gx = 360, gy = 40;
+  const slot = () => { const p = { x:gx, y:gy }; gx += 150; if(gx > 6360){ gx = 360; gy += 105; } return p; };
+  const G = (t,a,c)=>{ const p=slot(); const n=N(t,p.x,p.y,''); put(a,n,0); put(c,n,1); return S(n); };
+  const AND = (a,c)=>G('AND',a,c);
+  const OR  = (a,c)=>G('OR', a,c);
+  const XOR = (a,c)=>G('XOR',a,c);
+  const NOT = (a)=>{ const p=slot(); const n=N('NOT',p.x,p.y,''); put(a,n,0); return S(n); };
+  const MUX = (a,c,s)=>{ const p=slot(); const n=N('MUX2',p.x,p.y,''); put(a,n,0); put(c,n,1); put(s,n,2); return S(n); };
+
+  const ram = N('RAM16', 24, 250, 'TL16 512×16 RAM');
+  const p = new Uint16Array(512);
+  let pw = 0;
+  const ins = (op,rd,rs,imm)=>{ p[pw++] = ((op&15)<<12)|((rd&15)<<8)|((rs&15)<<4); p[pw++] = imm&0xFFFF; };
+  ins(2,0,0,0);        /* LDI R0,0 */
+  ins(2,1,0,1);        /* LDI R1,1 */
+  ins(2,3,0,20);       /* LDI R3,20 */
+  const loop = pw;
+  ins(1,2,0,0);        /* MOV R2,R0 */
+  ins(3,2,1,0);        /* ADD R2,R1 */
+  ins(1,0,1,0);        /* MOV R0,R1 */
+  ins(1,1,2,0);        /* MOV R1,R2 */
+  ins(10,1,0,0x01FF);  /* ST [0x01FF],R1 */
+  ins(2,4,0,1);        /* LDI R4,1 */
+  ins(4,3,4,0);        /* SUB R3,R4 */
+  ins(15,0,0,loop);    /* JNZ loop */
+  ins(0,0,0,0);        /* HLT */
+  ram.mem = p;
+
+  const mk16 = prefix => {
+    const a = [];
+    for(let i=0;i<16;i++){ const q=slot(); const d=N('DFF',q.x,q.y,prefix+'.'+i); put(C,d,1); a.push(d); }
+    return a;
+  };
+  const R = [];
+  for(let k=0;k<16;k++) R.push(mk16('R'+k));
+  const PC = mk16('PC'), IR0 = mk16('IR0'), IR1 = mk16('IR1'), LR = mk16('LR'), GPIO = mk16('GPIO');
+  const flag = nm => { const q=slot(); const d=N('DFF',q.x,q.y,nm); put(C,d,1); return d; };
+  const FLZ = flag('FL.Z'), FLN = flag('FL.N'), FLC = flag('FL.C'), FLV = flag('FL.V');
+  const st = [];
+  for(let i=0;i<5;i++){ const q=slot(); const d=N('DFF',q.x,q.y,['F0','F1','EXEC','MEM','HALT'][i]); put(C,d,1); st.push(d); }
+  st[0].q0 = 1;
+  const sF0=S(st[0]), sF1=S(st[1]), sExec=S(st[2]), sMem=S(st[3]), sHalt=S(st[4]);
+  const fetch = OR(sF0, sF1);
+
+  const rdSel = [IR0[8],IR0[9],IR0[10],IR0[11]];
+  const rsSel = [IR0[4],IR0[5],IR0[6],IR0[7]];
+  const opBits = [IR0[12],IR0[13],IR0[14],IR0[15]];
+  const decode4 = sel => {
+    const ns = sel.map(NOT), out = [];
+    for(let k=0;k<16;k++){
+      let t = ONE;
+      for(let i=0;i<4;i++) t = AND(t, ((k>>i)&1) ? sel[i] : ns[i]);
+      out.push(t);
+    }
+    return out;
+  };
+  const opDec = decode4(opBits), rdDec = decode4(rdSel);
+  const HLT=opDec[0], MOV=opDec[1], LDI=opDec[2], ADD=opDec[3], SUB=opDec[4];
+  const ANDOP=opDec[5], OROP=opDec[6], XOROP=opDec[7], CMP=opDec[8];
+  const LD=opDec[9], ST=opDec[10], JMP=opDec[11], CALL=opDec[12], RET=opDec[13], JZ=opDec[14], JNZ=opDec[15];
+  const isMem = OR(LD,ST);
+
+  function readReg(sel, regs){
+    const out = [];
+    for(let bit=0;bit<16;bit++){
+      let a = regs.map(r => S(r[bit]));
+      for(let l=0;l<4;l++){
+        const nx = [];
+        for(let i=0;i<a.length;i+=2) nx.push(MUX(a[i], a[i+1], sel[l]));
+        a = nx;
+      }
+      out.push(a[0]);
+    }
+    return out;
+  }
+  const A = readReg(rdSel, R), Bv = readReg(rsSel, R);
+
+  function inc16(bits){
+    const out = []; let carry = ONE;
+    for(let i=0;i<16;i++){ out.push(XOR(bits[i], carry)); carry = AND(bits[i], carry); }
+    return out;
+  }
+  function mux16(sel, arrs){
+    let a = arrs;
+    for(let l=0;l<4;l++){
+      const nx = [];
+      for(let i=0;i<a.length;i+=2) nx.push(MUX(a[i], a[i+1], sel[l]));
+      a = nx;
+    }
+    return a[0];
+  }
+
+  /* ---------------- 16 位 ALU ---------------- */
+  const sub = OR(SUB, CMP);
+  const Bp = Bv.map(x => XOR(x, sub));
+  const sum = [];
+  let carry = sub;
+  for(let i=0;i<16;i++){
+    const x = XOR(A[i], Bp[i]);
+    sum.push(XOR(x, carry));
+    const c1 = AND(A[i], Bp[i]);
+    const c2 = AND(carry, x);
+    carry = OR(c1, c2);
+  }
+  const cout = carry;
+  const andRes = [], orRes = [], xorRes = [];
+  for(let i=0;i<16;i++){ andRes.push(AND(A[i],Bv[i])); orRes.push(OR(A[i],Bv[i])); xorRes.push(XOR(A[i],Bv[i])); }
+
+  /* ---------------- 存储器 / GPIO 输出 ---------------- */
+  const memAddr = [];
+  for(let i=0;i<9;i++) memAddr.push(MUX(OR(IR1[i],ZERO), PC[i], fetch)); // fetch ? PC : IR1（低位）
+  const isGpio = (()=>{ let t=ONE; for(let i=0;i<16;i++){ const v=(0x01FF>>i)&1; t=AND(t, v ? IR1[i] : NOT(IR1[i])); } return t; })();
+  const gpioMem = AND(isGpio, sMem);
+  const ramQ = Array.from({length:16}, (_,i)=>S(ram,i));
+  const memRead = [];
+  for(let i=0;i<16;i++) memRead.push(MUX(ramQ[i], S(GPIO[i]), gpioMem));
+  const memWE = AND(sMem, ST);
+  for(let i=0;i<9;i++) put(memAddr[i], ram, i);
+  for(let i=0;i<16;i++) put(A[i], ram, 9+i);
+  put(memWE, ram, 25); put(C, ram, 26);
+
+  const Z16 = Array.from({length:16}, ()=>ZERO);
+  const opVals = [Z16, Bv, IR1, sum, sum, andRes, orRes, xorRes, sum, memRead, A, A, A, A, A, A];
+  const wbData = [];
+  for(let bit=0;bit<16;bit++) wbData.push(mux16(opBits, opVals.map(a=>a[bit])));
+  const regWriteOp = OR(MOV, OR(ADD, OR(SUB, OR(ANDOP, OR(OROP, XOROP)))));
+  const wbEn = OR(AND(sExec, OR(regWriteOp, LDI)), AND(sMem, LD));
+  for(let k=0;k<16;k++){
+    const we = AND(wbEn, rdDec[k]);
+    for(let j=0;j<16;j++) put(MUX(S(R[k][j]), wbData[j], we), R[k][j], 0);
+  }
+
+  /* ---------------- 标志 ---------------- */
+  const flagsWE = AND(sExec, OR(ADD, OR(SUB, OR(ANDOP, OR(OROP, OR(XOROP, CMP))))));
+  let zacc = ZERO; for(const x of wbData) zacc = OR(zacc, x);
+  const fZ = NOT(zacc), fN = wbData[15];
+  const isArith = OR(ADD, OR(SUB, CMP));
+  const addV = AND(NOT(XOR(A[15],Bv[15])), XOR(wbData[15],A[15]));
+  const subV = AND(XOR(A[15],Bv[15]), XOR(wbData[15],A[15]));
+  const fV = AND(isArith, MUX(addV, subV, sub));
+  const fC = AND(isArith, MUX(cout, NOT(cout), sub));
+  put(MUX(S(FLZ), fZ, flagsWE), FLZ, 0);
+  put(MUX(S(FLN), fN, flagsWE), FLN, 0);
+  put(MUX(S(FLC), fC, flagsWE), FLC, 0);
+  put(MUX(S(FLV), fV, flagsWE), FLV, 0);
+
+  /* ---------------- PC / IR / LR ---------------- */
+  const pcNext = inc16(PC);
+  const branchCond = OR(JMP, OR(CALL, OR(AND(JZ,S(FLZ)), AND(JNZ,NOT(S(FLZ))))));
+  const pcSetImm = AND(sExec, branchCond);
+  const pcSetLR = AND(sExec, RET);
+  for(let i=0;i<16;i++){
+    let d = MUX(S(PC[i]), pcNext[i], fetch);
+    d = MUX(d, IR1[i], pcSetImm);
+    d = MUX(d, LR[i], pcSetLR);
+    put(d, PC[i], 0);
+  }
+  for(let i=0;i<16;i++){
+    put(MUX(S(IR0[i]), memRead[i], sF0), IR0[i], 0);
+    put(MUX(S(IR1[i]), memRead[i], sF1), IR1[i], 0);
+    put(MUX(S(LR[i]), PC[i], AND(sExec, CALL)), LR[i], 0);
+  }
+  const gpioWE = AND(AND(sMem, ST), isGpio);
+  for(let i=0;i<16;i++) put(MUX(S(GPIO[i]), A[i], gpioWE), GPIO[i], 0);
+
+  /* ---------------- 状态机 ---------------- */
+  put(sF0, st[1], 0);                         // F0 -> F1
+  put(sF1, st[2], 0);                         // F1 -> EXEC
+  put(OR(AND(AND(sExec, NOT(isMem)), NOT(HLT)), sMem), st[0], 0);
+  put(AND(sExec, isMem), st[3], 0);           // EXEC -> MEM
+  put(OR(AND(sExec, HLT), sHalt), st[4], 0);  // HLT
+
+  /* ---------------- 输出 ---------------- */
+  for(let i=0;i<16;i++){
+    const led = N('LED', 24, 700 + i*62, 'b'+i);
+    put(S(GPIO[i]), led, 0);
+  }
+  return b.done();
+}
+
 const PRESETS = [
   { id:'basic', name:'基础：与 / 或 / 非', build:presetBasic,
     note:'<b>三个基本门</b>同时工作。点击左侧 A、B 两个输入开关切换 0/1，指示灯与真值表会立刻跟随变化。<br><br>非门只有一个输入，与门/或门有两个。所有门的延时为零：输入一变，整条链路立刻稳定。' },
@@ -4428,6 +4646,8 @@ const PRESETS = [
     note:'<b>Intel 8051 完整核</b>（组件级核心宏单元）。111 条指令、4 组寄存器体 R0–R7、128 字节内部 RAM、128 字节 SFR、12 时钟/机器周期、4 KB 程序 RAM、64 KB 外部数据 RAM（MOVX）、Timer0/1、5 个中断源、P0–P3 端口与 UART 发送。<br><br>指令按 8051 真实编码执行：ADD/ADDC/SUBB、ANL/ORL/XRL、MOV/MOVC/MOVX、PUSH/POP、CJNE、DJNZ、JBC/JB/JNB、AJMP/LJMP/ACALL/LCALL/SJMP、MUL/DIV、DA A、位操作等。引脚：入 0=CLK、1=RST、2=INT0、3=INT1、4=T0、5=T1、6=RX；出 0–7=P1.0–P1.7、8=TXD（P3.1）。<br><br>当前演示：Timer0 方式 2 每两个机器周期溢出，IE=0x82 开 EA+ET0，中断服务程序 <em>INC P1</em>；右侧 8 盏灯显示 P1。时钟 40 Hz 时约每 0.6 秒变一次。选中 8051 可看 PC、A/B/PSW/SP/DPTR、4 组寄存器、定时器与端口；右键可编辑 8051 程序 RAM。<b>程序在 RAM 里，不是预烧 ROM</b>。这是组件级核心，不是门级逐管还原。' },
   { id:'i8051gate', name:'Intel 8051 门级核（晶体管级）', build:preset8051Gate, autorun:true, hz:12, view:{k:0.07, x:20},
     note:'<b>Intel 8051 门级核</b>（oc8051 RTL 经 Yosys 综合，CPU + Timer0/1 + UART + 中断 + P0–P3 端口；为对齐 8051 关闭了 Timer2）。画布上是 8,880 个门/触发器（629 个 DFF）和几个存储器宏：4 KB 程序 RAM、内部 256×8 RAM、64 KB 外部数据 RAM；它们按真实芯片同样作为宏单元，不展开成晶体管。<br><br>演示程序与组件级 8051 相同：Timer0 方式 2 中断 → INC P1；P1 的 8 盏灯显示计数值。可用时钟单步观察门级流水；选中核内节点可查看实时电平。晶体管级 58,634 个 MOSFET 网表由同一门级网表展开，RAM/ROM 阵列不展开。' },
+  { id:'tl16', name:'原创 16 位芯片：TL16', build:presetTL16, autorun:true, hz:20, view:{k:0.16, x:0},
+    note:'<b>TL16</b>：原创 16 位芯片/处理器。16 个 16 位寄存器 R0–R15、16 位 ALU、16 位 PC/地址、512×16 统一程序/数据 RAM 宏、16 位记忆映射输出、链接寄存器 CALL/RET；指令固定为 2 个 16 位字。<br><br>指令集：HLT / MOV / LDI16 / ADD / SUB / AND / OR / XOR / CMP / LD / ST / JMP / CALL / RET / JZ / JNZ。RAM 与 GPIO 输出是宏/存储单元，不展开成门；CPU 数据通路、寄存器堆、译码、PC、标志和状态机全部由 DFF / 与或非 / MUX2 门级单元构成。<br><br>演示程序：R0=0、R1=1，循环 20 次计算斐波那契数并写入 0x01FF；左侧 16 盏灯显示 GPIO 的当前值。<br><br>晶体管统计：逻辑 15,666（345 DFF×18 + 1,119 MUX2×6 + 门级单元）＋512×16 6T RAM 49,152 = <b>64,818</b>，落在 10,000–100,000 区间内。' },
   { id:'i4004', name:'Intel 4004 教学子集', build:preset4004, autorun:true, hz:4, view:{k:0.40, x:20},
     note:'<b>Intel 4004 风格核心</b>（教学子集）。真机：2300 个晶体管、740 kHz、4 位 CPU、12 位地址（4096 字节 ROM）、45 条指令、16 个 4 位寄存器、3 级子程序堆栈、16 脚 DIP；2300 个晶体管按 4 T/门粗估约 575 个等效门，而画布上是 98 个元件（含 1 个 16×8 ROM 宏单元），两者不是同一量纲，别直接比。<br><br>这里保留了三样最核心的特征：<b>4 位累加器 + 进位标志 CY</b>、<b>LDM / ADD / SUB</b> 这些真实指令，以及 <b>JUN / JCN</b> 跳转（JCN 按 CY 条件跳）。<br><br>简化之处：程序空间 16 字节（真机 4096）、单周期执行（真机要 8 个时钟走 A1/A2/A3 三个机器周期）、没有寄存器阵列与堆栈。<br><br>程序在跑一个带条件退出的循环：<em>ADD 1 一直累加到溢出（CY=1）→ JCN 跳出 → LDM 15 → JUN 回到开头</em>。看右侧 8/4/2/1 数数，CY 亮起的那一拍就是溢出。' },
   { id:'i8086', name:'Intel 8086 风格核心（子集）', build:preset8086, autorun:true, hz:4, view:{k:0.33, x:20},
@@ -4577,6 +4797,7 @@ const I18N_ROWS = [
 ["Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004","Intel 4004"],
 ["Intel 8051 完整核","Intel 8051 full core","Intel 8051 完全コア","Intel 8051 전체 코어","Núcleo completo Intel 8051","Cœur complet Intel 8051","Intel 8051 Vollkern","Полное ядро Intel 8051"],
 ["Intel 8051 门级核（晶体管级）","Intel 8051 gate-level core (transistor-level)","Intel 8051 ゲートレベルコア（トランジスタ級）","Intel 8051 게이트 레벨 코어(트랜지스터급)","Núcleo de puertas Intel 8051 (nivel transistor)","Cœur portes Intel 8051 (niveau transistor)","Intel 8051 Gatterkern (Transistorebene)","Гейтовое ядро Intel 8051 (транзисторный уровень)"],
+["原创 16 位芯片：TL16","Original 16-bit chip: TL16","オリジナル 16 ビットチップ：TL16","오리지널 16비트 칩: TL16","Chip original de 16 bits: TL16","Puce originale 16 bits : TL16","Eigener 16-Bit-Chip: TL16","Оригинальный 16-битный чип: TL16"],
 ["Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051","Intel 8051"],
 ["D 触发器","D flip-flop","D フリップフロップ","D 플립플롭","Biestable D","Bascule D","D-Flipflop","D-триггер"],
 ["程序存储器","Program ROM","プログラム ROM","프로그램 ROM","ROM de programa","ROM programme","Programm-ROM","ПЗУ программы"],
@@ -5329,6 +5550,7 @@ function drawNode(n){
     case 'SEG': drawSeg(n); break;
     case 'BUF': case 'MUX2': case 'DEMUX': case 'DEC24': case 'FADD': case 'CMP4':
     case 'TFF': case 'JKFF': case 'LATCH': case 'REG4': case 'CNT4': case 'VCC': case 'GND': case 'CHIP': case 'I4004': case 'I8051':
+    case 'DPRAM': case 'WBIROM': case 'WBDXRAM': case 'POR': case 'RAM16':
       drawBlock(n); break;
     default: drawGate(n);
   }
@@ -6404,6 +6626,7 @@ function pinLabel(n, i){
   if(n.type==='SCR') return ['X+','X-','Y+','Y-','D','S','CLK'][i] || ('IN'+i);
   if(n.type==='SEG') return 'D' + (i>>2) + '.' + (i&3);
   if(n.type==='RAM'){ const aw = n.aw||6; return i < aw ? 'A'+i : i < aw+8 ? 'D'+(i-aw) : i===aw+8 ? 'WE' : 'CLK'; }
+  if(n.type==='RAM16') return i < 9 ? 'A'+i : (i < 25 ? 'D'+(i-9) : (i===25 ? 'WE' : 'CLK'));
   if(n.type==='KEY') return 'Y';
   if(n.type==='I4004') return ['CLK','TEST'][i] || ('IN'+i);
   if(n.type==='I8051') return ['CLK','RST','INT0','INT1','T0','T1','RX'][i] || ('IN'+i);
@@ -6431,6 +6654,7 @@ function pinOutLabel(n, i){
   if(n.type==='DPRAM') return 'DO' + i;
   if(n.type==='WBIROM') return i < 32 ? 'D'+i : (i===32 ? 'ACK' : 'ERR');
   if(n.type==='WBDXRAM') return i < 8 ? 'Q'+i : (i===8 ? 'ACK' : 'ERR');
+  if(n.type==='RAM16') return 'Q' + i;
   return 'Q' + i;
 }
 function nodeName(n){
@@ -6812,6 +7036,7 @@ function openNodeCtx(n, cx, cy){
   if(n.type === 'I4004') h += '<div class="ct-item" data-act="editrom">编辑 4004 程序 RAM…</div>';
   if(n.type === 'I8051') h += '<div class="ct-item" data-act="editrom">编辑 8051 程序 RAM…</div>';
   if(n.type === 'WBIROM') h += '<div class="ct-item" data-act="editrom">编辑 8051 门级程序 RAM…</div>';
+  if(n.type === 'RAM16') h += '<div class="ct-item" data-act="editrom">编辑 TL16 程序/数据 RAM…</div>';
   if(n.type === 'CHIP') h += '<div class="ct-item" data-act="expandchip">展开（恢复内部电路）</div>';
   if(n.type === 'SCR'){
     h += '<div class="ct-row"><span>列</span><input type="number" id="ctxCols" min="2" max="16" value="' + (n.cols||8) + '">'
@@ -6910,7 +7135,7 @@ function mnFor(n, w){
 }
 function openRomEditor(n){
   romEditNode = n;
-  romMode = n.type === 'I4004' ? 'i4004' : (n.type === 'I8051' ? 'i8051' : (n.type === 'WBIROM' ? 'wbi8051' : 'rom'));
+  romMode = n.type === 'I4004' ? 'i4004' : (n.type === 'I8051' ? 'i8051' : (n.type === 'WBIROM' ? 'wbi8051' : (n.type === 'RAM16' ? 'tl16' : 'rom')));
   const grid = document.getElementById('romGrid');
   const ta = document.getElementById('romHex');
   if(romMode === 'i4004' || romMode === 'i8051' || romMode === 'wbi8051'){
@@ -6929,6 +7154,21 @@ function openRomEditor(n){
     ta.value = lines.join('\n');
     romTitleEl().textContent = (romMode === 'i8051' || romMode === 'wbi8051') ? '编辑 8051 程序 RAM' : '编辑 4004 程序 RAM';
     romSubEl().textContent = '4096 字节 · 每字节两位十六进制（空格/换行任意）；应用后 CPU 复位到 0';
+    document.getElementById('romModal').classList.add('show');
+    return;
+  }
+  if(romMode === 'tl16'){
+    if(!n.mem) n.mem = new Uint16Array(512);
+    romBackup = n.mem.slice();
+    grid.style.display = 'none';
+    ta.style.display = 'block';
+    const lines = [];
+    for(let a=0;a<512;a+=8){
+      lines.push(Array.from(n.mem.slice(a,a+8)).map(v => (v&0xFFFF).toString(16).padStart(4,'0').toUpperCase()).join(' '));
+    }
+    ta.value = lines.join('\n');
+    romTitleEl().textContent = '编辑 TL16 程序/数据 RAM';
+    romSubEl().textContent = '512 × 16 位 · 每字 4 位十六进制（空格/换行任意）；应用后 CPU 复位到 0';
     document.getElementById('romModal').classList.add('show');
     return;
   }
@@ -6973,6 +7213,20 @@ function closeRomEditor(commit){
         toast((romMode === 'i4004' ? '4004' : '8051') + ' 程序 RAM 已更新，CPU 已复位');
       } else {
         if(romBackup) n.prog = romBackup.slice();
+        renderInspector();
+      }
+    } else if(romMode === 'tl16'){
+      if(commit){
+        const ta = document.getElementById('romHex');
+        const vals = ta.value.match(/[0-9a-fA-F]{4}/g) || [];
+        const mem = new Uint16Array(512);
+        for(let i=0;i<Math.min(512,vals.length);i++) mem[i] = parseInt(vals[i],16) & 0xFFFF;
+        n.mem = mem;
+        resetSim(true);
+        resettle(); renderInspector(); pushUndo();
+        toast('TL16 程序/数据 RAM 已更新，CPU 已复位');
+      } else {
+        if(romBackup) n.mem = romBackup.slice();
         renderInspector();
       }
     } else {
@@ -7144,7 +7398,7 @@ function aiLogAdd(who, text){
 }
 
 function aiSystemPrompt(){
-  const pins = Object.keys(DEFS).filter(t=>t!=='ROM' && t!=='CHIP' && t!=='I4004' && t!=='I8051' && t!=='DPRAM' && t!=='WBIROM' && t!=='WBDXRAM' && t!=='POR').map(t =>
+  const pins = Object.keys(DEFS).filter(t=>t!=='ROM' && t!=='CHIP' && t!=='I4004' && t!=='I8051' && t!=='DPRAM' && t!=='WBIROM' && t!=='WBDXRAM' && t!=='POR' && t!=='RAM16').map(t =>
     t + '(' + DEFS[t].name + ') 入' + DEFS[t].ins + ' 出' + DEFS[t].outs).join('；');
   return '你是门级数字电路设计器。只输出一个 JSON 对象，不要 Markdown 代码围栏，不要解释。' +
     'JSON 格式：{"v":1,"nodes":[{"id":"n1","type":"AND","x":100,"y":100,"label":"与门"}],"wires":[{"from":"n1","fromPort":0,"to":"n2","toPort":0}]}。' +
@@ -7225,7 +7479,7 @@ function normalizeAiModel(raw){
     if(type === 'ROM') throw new Error('项目规则：不许使用 ROM（预烧程序存储器）');
     if(type === 'CHIP') throw new Error('AI 电路不能直接使用 CHIP 封装元件');
     if(type === 'I4004' || type === 'I8051') throw new Error('AI 电路不能直接使用预置处理器核，请用门电路搭建');
-    if(type === 'DPRAM' || type === 'WBIROM' || type === 'WBDXRAM' || type === 'POR') throw new Error('AI 电路不能直接使用 8051 的存储/复位宏单元');
+    if(type === 'DPRAM' || type === 'WBIROM' || type === 'WBDXRAM' || type === 'POR' || type === 'RAM16') throw new Error('AI 电路不能直接使用 8051/TL16 的存储/复位宏单元');
     if(!DEFS[type]) throw new Error('未知元件类型：' + type);
     let id = (n.id != null && String(n.id)) || ('n' + (i + 1));
     while(idMap.has(id)) id = id + '_' + (i + 1);

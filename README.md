@@ -105,6 +105,7 @@ turing-lab.html?p=r110&run=1
 | **Intel 4004 教学子集（门级）** | 4 位累加器 + 进位标志 + 条件跳转，真会循环的 4004 程序（见下节） |
 | **Intel 8051 完整核** | 111 条指令、4 组寄存器体、128 字节 RAM、SFR、4 KB 程序 RAM、Timer0/1、5 中断、UART 发送（组件级，见下节） |
 | **Intel 8051 门级核 / 晶体管级网表** | oc8051 综合：8,880 个门/DFF、629 DFF，CPU+Timer0/1+UART+中断+P0–P3；58,634 MOSFET 网表（RAM/ROM 宏不展开，见下节） |
+| **原创 16 位芯片 TL16** | 16 个 16 位寄存器、16 位 ALU/PC、512×16 RAM、16 位 GPIO、CALL/RET；1,927 元件；逻辑 15,666 + RAM 49,152 = 64,818 晶体管（见下节） |
 | **Intel 8086 v2（16 位）** | AX/BX/CX/DX+IP/CS/DS 16 位、7 标志、16 位 ALU、20 位地址加法器、真实多字节编码、ModR/M、128 字节 RAM（3,276 元件） |
 | **Intel 8086 风格核心（子集）** | 8 位 AL + FLAGS（ZF/CF/SF）+ CMP 条件跳转，152 个元件、展开 1,024 个晶体管（见下节） |
 | **8086 画图：棋盘格 / 交叉线 / 边框 / 时钟** | 同一个 8086 内核 + 4 种着色逻辑，用光标在 8×8 点阵屏上画内容（见下节） |
@@ -296,6 +297,23 @@ PC(4 DFF) ──地址──▶ ROM(16×8) ──指令字──▶ 译码 + ALU
 - **验证**：`node verify-8051-transistors.js` 检查网表器件数、单元 p/n 结构、宏标记等（9 条断言）；`verify-core.js` 直接运行门级 8051 到 P1=05（Timer0 中断路径已通）。
 
 > 画布中当前把 8,880 个门铺在网格上，因此缩到最小仍是一整面“门墙”；这与 4004/8086 的静态 MOSFET JSON 一样属于完整网表，而不是把 58,634 个 MOSFET 逐个画到浏览器画布。程序 RAM / 内部 RAM / 外部 RAM 阵列是宏单元，不展开成 MOSFET；这与本仓库 4004/8086 晶体管网表不展开 ROM/RAM 的口径一致。
+
+---
+
+## 原创 16 位芯片 TL16（门级）
+
+![原创 16 位芯片 TL16](screens/28-tl16.png)
+
+新增预设 **「原创 16 位芯片：TL16」**。这是完全自定的 16 位处理器/芯片，不是任何商用芯片的复刻：
+
+- **数据通路**：16 个 16 位寄存器 R0–R15、16 位 ALU（加/减/与/或/异或/比较）、16 位 PC、16 位地址、16 位记忆映射 GPIO。
+- **指令**：固定 2 个 16 位字；16 条操作：`HLT / MOV / LDI16 / ADD / SUB / AND / OR / XOR / CMP / LD / ST / JMP / CALL / RET / JZ / JNZ`。
+- **存储**：512×16 统一程序/数据 RAM 宏，RAM 中加载演示程序；右键 `编辑 TL16 程序/数据 RAM…` 可直接改写（每字 4 位十六进制）。
+- **子程序**：`CALL` 把返回地址写入链接寄存器 LR，`RET` 从 LR 返回；没有使用堆栈内存。
+- **演示**：`R0=0、R1=1`，循环 20 次计算斐波那契数，写入 GPIO 地址 `0x01FF`；左侧 16 盏灯显示当前值。500 个时钟后输出 `10946`。
+- **门级规模**：画布共 1,927 个元件、4,955 条连线；其中 345 个 DFF、1,119 个 MUX2、259 个 AND、79 个 OR、84 个 XOR、21 个 NOT，另有 1 个 RAM16 宏。
+- **晶体管数量**：逻辑部分按标准 CMOS 单元展开为 **15,666** 个（DFF 18T、MUX2 6T、AND/OR 6T、XOR 8T、NOT 2T）；512×16 RAM 按 6T SRAM 计 49,152 个；合计 **64,818**，满足 `>10,000 且 <100,000`。
+- **验证**：`node verify-tl16.js` 验证演示斐波那契输出、CALL/RET、LD/ST、CMP/JZ、JMP，以及晶体管数统计（8 条断言）。
 
 ---
 
@@ -723,14 +741,15 @@ node verify-transistors.js preset8086 8086-transistors.json   # 1,024 个器件
 
 ## 验证
 
-附带五套自动化验证，都是用 Node 直接跑：
+附带六套自动化验证，都是用 Node 直接跑：
 
 ```bash
-node verify-core.js           # 仿真内核：335 条断言
-node verify-ui.js             # 真实交互：157 条断言（调用本机 Edge/Chrome 无头运行）
-node verify-layout.js         # 布局：34 个预设、22286 个元件，任意两个元件不许显著重叠
+node verify-core.js           # 仿真内核：336 条断言
+node verify-ui.js             # 真实交互：163 条断言（调用本机 Edge/Chrome 无头运行）
+node verify-layout.js         # 布局：35 个预设、24213 个元件，任意两个元件不许显著重叠
 node verify-transistors.js    # 晶体管级：652 / 1,024 个器件，组合单元真值表 + DFF 结构
 node verify-8051-transistors.js  # 8051 晶体管级：58,634 个 MOSFET / 9 条结构断言
+node verify-tl16.js           # 原创 TL16：指令回归 + 晶体管数统计（8 条断言）
 ```
 
 `verify-core.js` 从 HTML 中抽出内嵌的仿真内核，验证：
@@ -746,12 +765,13 @@ node verify-8051-transistors.js  # 8051 晶体管级：58,634 个 MOSFET / 9 条
 - **4004：连续 40 拍与独立参考模型逐拍比对；另有减法程序覆盖 SUB 无借位/有借位，以及 JCN 跳与不跳两条分支**
 - **8086：连续 60 拍逐拍比对 AL / ZF / CF / SF 四个状态；并断言程序跑完 0→10→0 的完整循环**
 - **8051：组件级 111 指令随机比对；门级核运行 Timer0 中断演示，100 拍后 P1=05**
+- **TL16：演示程序 Fibonacci 输出、CALL/RET、LD/ST、CMP/JZ、JMP 回归，并统计 64,818 个晶体管**
 - Rule 110 连续 24 代与独立参考实现逐代比对
 - 采样相位不残留、非法模型被拒绝、导出/导入往返（含 `fromPort`）、全部预设可载入
 
 `verify-ui.js` 用合成的 PointerEvent 驱动真实界面，验证点击翻转、选中、拖拽连线、
 Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、连线吸附、导出整图、
-单步时钟、34 个预设切换、4004/8086/8051 程序表的助记符与标志灯、右键菜单（添加 / 时钟频率 / ROM 编辑 / 屏幕宽高 / 数码管位数）、缩放等，
+单步时钟、35 个预设切换、4004/8086/8051/TL16 程序表的助记符与标志灯、右键菜单（添加 / 时钟频率 / ROM 编辑 / 屏幕宽高 / 数码管位数）、缩放等，
 并断言页面没有未捕获异常。
 
 `verify-layout.js` 把每个预设的元件矩形两两求交，重叠超过 4×4 就报错——
@@ -762,18 +782,19 @@ Delete 删除、撤销/重做、元件库拖放与点击放置、复制粘贴、
 ## 文件
 
 ```
-turing-lab.html       交付物本体：单文件模拟器（约 694 KB，无外部依赖）
-verify-core.js        仿真内核验证（Node，335 断言）
-verify-ui.js          交互验证（Node + 本机 Edge/Chrome，157 断言）
-verify-layout.js      布局验证（Node，34 个预设 / 22286 个元件无重叠）
+turing-lab.html       交付物本体：单文件模拟器（约 706 KB，无外部依赖）
+verify-core.js        仿真内核验证（Node，336 断言）
+verify-ui.js          交互验证（Node + 本机 Edge/Chrome，163 断言）
+verify-layout.js      布局验证（Node，35 个预设 / 24213 个元件无重叠）
 verify-transistors.js 晶体管级展开与验证（Node，652 个器件 / 9 断言）
 verify-8051-transistors.js  8051 晶体管网表结构验证（58,634 个 MOSFET / 9 断言）
+verify-tl16.js        原创 TL16 指令回归与晶体管数统计（8 断言）
 4004-transistors.json 4004 子集的 MOSFET 网表（652 器件，生成物）
 8086-transistors.json 8086 子集的 MOSFET 网表（1,024 器件，生成物）
 8051-transistors.json 8051 的 MOSFET 网表（58,634 器件，RAM/ROM 宏不展开）
 tools/8051/           oc8051 来源、合成/转换脚本、LGPL 许可
 THIRD_PARTY_NOTICES.md 第三方来源与许可说明
-screens/              截图（含 26/27：8051 组件级与门级核）
+screens/              截图（含 26/27/28：8051 组件级/门级、TL16）
 README.md             本文件
 ```
 
