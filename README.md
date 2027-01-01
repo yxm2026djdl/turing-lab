@@ -909,6 +909,7 @@ README.md             本文件
 - 邮箱：yxm2026djdl@qq.com
 - 许可：MIT License（见 [LICENSE](LICENSE)）
 - 开源/发布交接手册：[OPEN_SOURCE_HANDBOOK.md](OPEN_SOURCE_HANDBOOK.md)
+- 模拟器技术交接手册：[SIMULATOR_HANDOFF.md](SIMULATOR_HANDOFF.md)
 
 > **AI 生成电路** 的 system prompt 会自动把元件库里的全部可用类型（包括上面新增的缓冲器、MUX2、DEMUX、DEC24、FADD、CMP4、TFF、JKFF、LATCH、REG4、CNT4、VCC、GND）连同各自引脚编号和行为说明一起发给模型；**ROM 被明确禁止**（项目规则：不许预烧 ROM）。
 >
