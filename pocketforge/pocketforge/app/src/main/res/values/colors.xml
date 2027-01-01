@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pf_bg">#0B0E13</color>
+    <color name="pf_surface">#141A22</color>
+    <color name="pf_surface2">#1B2430</color>
+    <color name="pf_stroke">#263241</color>
+    <color name="pf_accent">#4DA3FF</color>
+    <color name="pf_accent_dim">#21446B</color>
+    <color name="pf_green">#3FB950</color>
+    <color name="pf_amber">#E3B341</color>
+    <color name="pf_red">#F85149</color>
+    <color name="pf_text">#E6EDF3</color>
+    <color name="pf_text_dim">#8B98A5</color>
+    <color name="pf_editor_bg">#0B0E13</color>
+    <color name="pf_gutter">#0F1520</color>
+    <color name="pf_line_hl">#131B26</color>
+    <color name="pf_sel">#2B4C73</color>
+</resources>

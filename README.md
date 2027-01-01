@@ -9,6 +9,9 @@
 
 ![基础与或非](screens/01-basic.png)
 
+> 本仓库另含子项目 **掌上工坊 PocketForge 1.9**，源码在 [pocketforge/](pocketforge/README.md)。  
+> 它有独立的 `pocketforge/LICENSE` 与 `pocketforge/THIRD_PARTY_NOTICES.md`；第三方许可不被根 MIT 覆盖。
+
 ---
 
 ## 快速开始

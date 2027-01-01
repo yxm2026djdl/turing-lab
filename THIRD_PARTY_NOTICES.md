@@ -15,3 +15,7 @@ The `rv32imac` preset embeds a gate-level netlist derived from PicoRV32 (RV32IMC
 ## Yosys
 
 The `tools/8051/README.md` documents the Yosys flow used to synthesize the gate netlist. Yosys is not bundled in this repository.
+
+## PocketForge subproject
+
+The `pocketforge/` subproject contains its own third-party components and notices, including Blockly (Apache-2.0), ECJ (EPL-2.0), R8/D8 (BSD-3-Clause), Android SDK `android.jar`, OpenJDK `lambda-stubs.jar` (GPL-2.0 with Classpath Exception), and test dependencies. See `pocketforge/THIRD_PARTY_NOTICES.md` and `pocketforge/licenses/`. Those components are not covered by the root MIT license; the PocketForge subproject has its own `pocketforge/LICENSE`.

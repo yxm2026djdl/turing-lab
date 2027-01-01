@@ -1,0 +1,25 @@
+# Gradle / build output
+.gradle/
+**/build/
+*.iml
+.idea/
+local.properties
+*.hprof
+*.log
+
+# signing keys and secrets (never commit)
+*.jks
+*.keystore
+*.key
+*.pem
+.env
+.env.*
+sk-*.txt
+
+# generated artifacts
+*.apk
+*.aab
+
+# harness scratch dirs
+pocketforge/tools/harness/out/
+pocketforge/tools/harness/run/

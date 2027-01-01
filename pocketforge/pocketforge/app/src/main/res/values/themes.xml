@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PocketForge" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">@color/pf_accent</item>
+        <item name="colorPrimaryDark">@color/pf_bg</item>
+        <item name="colorAccent">@color/pf_accent</item>
+        <item name="colorSecondary">@color/pf_green</item>
+        <item name="android:colorBackground">@color/pf_bg</item>
+        <item name="colorSurface">@color/pf_surface</item>
+        <item name="android:textColorPrimary">@color/pf_text</item>
+        <item name="android:textColorSecondary">@color/pf_text_dim</item>
+        <item name="android:statusBarColor">@color/pf_bg</item>
+        <item name="android:navigationBarColor">@color/pf_bg</item>
+        <item name="android:windowBackground">@color/pf_bg</item>
+    </style>
+
+    <style name="PfToolbar" parent="Widget.MaterialComponents.Toolbar">
+        <item name="android:background">@color/pf_surface</item>
+        <item name="titleTextColor">@color/pf_text</item>
+        <item name="subtitleTextColor">@color/pf_text_dim</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="PfButton" parent="Widget.MaterialComponents.Button.TextButton">
+        <item name="android:textColor">@color/pf_text</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">36dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:paddingLeft">10dp</item>
+        <item name="android:paddingRight">10dp</item>
+        <item name="cornerRadius">8dp</item>
+    </style>
+</resources>
