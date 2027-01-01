@@ -102,8 +102,8 @@ D:\deepseek-harness\default-workspace\turing-lab-ghpages\turing-lab.html
 当前结构：
 
 ```text
-D:/deepseek-harness/default-workspace/logic-lab          59aa4f9 [main]
-D:/deepseek-harness/default-workspace/turing-lab-ghpages 856eb8b [gh-pages]
+D:/deepseek-harness/default-workspace/logic-lab          [main]
+D:/deepseek-harness/default-workspace/turing-lab-ghpages [gh-pages]
 ```
 
 （提交号会变化，以 `git worktree list`、`git log` 为准。）
